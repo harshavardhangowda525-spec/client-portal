@@ -1,4 +1,4 @@
-import { withDb, type Actor, type Ctx, type Tx, SYSTEM } from "@/lib/db";
+import { withDb, safeRole, type Actor, type Ctx, type Tx, SYSTEM } from "@/lib/db";
 import { AppError, forbidden, notFound } from "@/lib/errors";
 
 export { withDb, SYSTEM };
@@ -14,11 +14,12 @@ export function assertAdmin(actor: Actor) {
  * they can see). Restores the actor's context afterwards.
  */
 export async function asSystem<T>(tx: Tx, actor: Actor, fn: () => Promise<T>): Promise<T> {
-  await tx`select set_config('app.role', 'system', true)`;
+  const role = safeRole(actor.role);
+  await tx.unsafe("select set_config('app.role', 'system', true)");
   try {
     return await fn();
   } finally {
-    await tx`select set_config('app.role', ${actor.role}, true)`;
+    await tx.unsafe(`select set_config('app.role', '${role}', true)`);
   }
 }
 

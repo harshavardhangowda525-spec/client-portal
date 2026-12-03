@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { after } from "next/server";
 import { requireClient } from "@/lib/session";
 import { getProposal, recordProposalView } from "@/server/proposals";
 import { getBusiness } from "@/server/pricing";
@@ -16,13 +17,21 @@ export const dynamic = "force-dynamic";
 
 export default async function ClientProposal({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ v?: string }> }) {
   const actor = await requireClient();
-  const { id } = await params;
-  const { v } = await searchParams;
+  const [{ id }, { v }] = await Promise.all([params, searchParams]);
   let r: Awaited<ReturnType<typeof getProposal>>;
-  try { r = await getProposal(actor, id, v); } catch (e) { if (e instanceof AppError) notFound(); throw e; }
-  await recordProposalView(actor, r.version.id);
-  const biz = await getBusiness();
+  let biz: Awaited<ReturnType<typeof getBusiness>>;
+  try {
+    [r, biz] = await Promise.all([getProposal(actor, id, v), getBusiness()]);
+  } catch (e) {
+    if (e instanceof AppError) notFound();
+    throw e;
+  }
   const ver = r.version;
+  if (actor.role === "client" && !actor.viewAs) {
+    const versionId = ver.id;
+    after(() => recordProposalView(actor, versionId).catch((err) => console.error("[proposal view]", err)));
+    if (ver.status === "sent") ver.status = "viewed";
+  }
   const open = r.isLatest && ["sent", "viewed", "changes_requested"].includes(ver.status) && !r.proposal.cancelled_at;
   const accepted = r.versions.find((x) => x.status === "accepted");
 

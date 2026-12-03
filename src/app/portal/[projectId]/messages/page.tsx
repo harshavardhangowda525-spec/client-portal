@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { requireClient } from "@/lib/session";
 import { listThread, markThreadRead } from "@/server/content";
 import { PageHead } from "@/components/ui";
@@ -10,7 +11,9 @@ export default async function MessagesPage({ params }: { params: Promise<{ proje
   const actor = await requireClient();
   const { projectId } = await params;
   const messages = await listThread(actor, projectId);
-  await markThreadRead(actor, projectId);
+  if (!actor.viewAs) {
+    after(() => markThreadRead(actor, projectId).catch((err) => console.error("[markThreadRead]", err)));
+  }
   return (
     <div className="narrow-wrap">
       <PageHead eyebrow="Communication" title="Messages" sub="Talk directly with the Infinity Web & Apps team about your project." />

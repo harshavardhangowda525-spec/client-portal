@@ -25,10 +25,18 @@ export function getSql(): postgres.Sql {
   if (!globalForDb.__sql) {
     const url = process.env.DATABASE_URL;
     if (!url) throw new Error("DATABASE_URL is not configured");
+    const prepare = process.env.DATABASE_PREPARE === "true"
+      ? true
+      : process.env.DATABASE_PREPARE === "false"
+        ? false
+        : !/pooler|pgbouncer|:6543\b/i.test(url);
     globalForDb.__sql = postgres(url, {
       max: Number(process.env.DATABASE_POOL_SIZE ?? 10),
       idle_timeout: 20,
-      prepare: !/pooler|pgbouncer/.test(url),
+      connect_timeout: 10,
+      max_lifetime: 60 * 30,
+      fetch_types: false,
+      prepare,
       types: {
         // return numerics as JS numbers (amounts are bounded to 14,2)
         numeric: { to: 1700, from: [1700], serialize: (v: unknown) => String(v), parse: (v: string) => Number(v) },
@@ -51,6 +59,31 @@ function isSystem(ctx: Ctx): ctx is typeof SYSTEM {
   return (ctx as typeof SYSTEM).system === true;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function safeRole(role: string): "admin" | "client" | "system" {
+  if (role === "admin" || role === "client" || role === "system") return role;
+  throw new Error("Invalid actor role");
+}
+
+function safeUuidOrEmpty(id: string | null | undefined): string {
+  if (!id) return "";
+  if (UUID_RE.test(id)) return id;
+  throw new Error("Invalid UUID in actor context");
+}
+
+/**
+ * Simple-protocol (zero-parameter) set_config statement so poolers (`prepare: false`)
+ * never pay a 2-RTT Parse/Describe flush and pipeline it in the same TCP packet as the first query.
+ */
+function contextSql(ctx: Ctx): string {
+  if (isSystem(ctx)) return "select set_config('app.role', 'system', true)";
+  const role = safeRole(ctx.role);
+  const uid = safeUuidOrEmpty(ctx.userId);
+  const cid = safeUuidOrEmpty(ctx.clientId);
+  return `select set_config('app.role', '${role}', true), set_config('app.user_id', '${uid}', true), set_config('app.client_id', '${cid}', true)`;
+}
+
 /**
  * Run `fn` in a transaction whose Postgres session variables identify the actor,
  * so Row Level Security policies apply to every statement.
@@ -64,9 +97,7 @@ export async function withDb<T>(ctx: Ctx, fn: (tx: Tx) => Promise<T>): Promise<T
     // (view tracking, read markers…) is ever saved.
     try {
       await sql.begin(async (tx) => {
-        await tx`select set_config('app.role', ${ctx.role}, true),
-                        set_config('app.user_id', ${ctx.userId}, true),
-                        set_config('app.client_id', ${ctx.clientId ?? ""}, true)`;
+        await tx.unsafe(contextSql(ctx));
         throw new Rollback(await fn(tx as unknown as Tx));
       });
     } catch (e) {
@@ -76,13 +107,7 @@ export async function withDb<T>(ctx: Ctx, fn: (tx: Tx) => Promise<T>): Promise<T
     throw new Error("unreachable");
   }
   return sql.begin(async (tx) => {
-    if (isSystem(ctx)) {
-      await tx`select set_config('app.role', 'system', true)`;
-    } else {
-      await tx`select set_config('app.role', ${ctx.role}, true),
-                      set_config('app.user_id', ${ctx.userId}, true),
-                      set_config('app.client_id', ${ctx.clientId ?? ""}, true)`;
-    }
+    await tx.unsafe(contextSql(ctx));
     return fn(tx as unknown as Tx);
   }) as Promise<T>;
 }

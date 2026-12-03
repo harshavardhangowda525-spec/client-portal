@@ -4,6 +4,7 @@ import { parse, optText } from "./validate";
 import { notifyAdmins, notifyClientUsers } from "./notify";
 import { emit, getReferralSettings } from "./referrals";
 import { AppError, forbidden, notFound } from "@/lib/errors";
+import { memoTtl } from "@/lib/memo";
 
 /**
  * Service marketplace: an admin-managed catalogue, explainable recommendations, and "Request upgrade", which records
@@ -27,7 +28,7 @@ async function getGrowthSettings(tx?: Tx) {
     return { advisor_enabled: true, advisor_retention_days: 90, recommendations_enabled: true, showcase_enabled: true, ...(r?.value ?? {}) } as
       { advisor_enabled: boolean; advisor_retention_days: number; recommendations_enabled: boolean; showcase_enabled: boolean };
   };
-  return tx ? run(tx) : withDb(SYSTEM, run);
+  return tx ? run(tx) : memoTtl("settings:growth", 30_000, () => withDb(SYSTEM, run));
 }
 export { getGrowthSettings };
 
@@ -71,19 +72,36 @@ async function clientContext(tx: Tx, clientId: string) {
 }
 
 /** Everything the client's Services page needs. */
+export async function marketplaceInTx(tx: Tx, actor: Actor, settings: { recommendations_enabled: boolean }) {
+  const services = await tx<Service[]>`select * from service_catalog where is_active order by position, name`;
+  const inquiries = await tx<Inquiry[]>`
+    select i.*, s.name as service_name from service_inquiries i join service_catalog s on s.id = i.service_id
+    where i.client_id = ${actor.clientId!} order by i.created_at desc`;
+  const ctx = await asSystem(tx, actor, async () => {
+    const [row] = await tx<{ business_category: string | null; hide_recommendations: boolean; project_types: string[]; has_maint: boolean }[]>`
+      select c.business_category, c.hide_recommendations,
+        coalesce((select array_agg(distinct p.project_type) from projects p where p.client_id = ${actor.clientId!} and p.status <> 'cancelled'), '{}') as project_types,
+        exists (select 1 from maintenance_consents mc join projects p on p.id = mc.project_id where p.client_id = ${actor.clientId!}) as has_maint
+      from client_profiles c where c.id = ${actor.clientId!}`;
+    const owned = new Set<string>();
+    for (const pt of row?.project_types ?? []) {
+      if (pt === "website" || pt === "web_app") owned.add("business-website");
+      if (pt === "ecommerce") owned.add("ecommerce");
+      if (pt === "mobile_app") owned.add("mobile-app");
+      if (pt === "maintenance") owned.add("website-maintenance");
+    }
+    if (row?.has_maint) owned.add("website-maintenance");
+    return { category: row?.business_category ?? null, hide: !!row?.hide_recommendations, owned: [...owned] };
+  });
+  const open = inquiries.filter((i) => i.status === "received" || i.status === "in_review").map((i) => i.service_id);
+  const recs = settings.recommendations_enabled && !ctx.hide ? recommend(services, { category: ctx.category, owned: ctx.owned, requested: open }) : [];
+  return { services, inquiries, recommendations: recs, owned: ctx.owned, hidden: ctx.hide, category: ctx.category };
+}
+
 export async function marketplace(actor: Actor) {
   if (actor.role !== "client" || !actor.clientId) throw forbidden();
   const settings = await getGrowthSettings();
-  return withDb(actor, async (tx) => {
-    const services = await tx<Service[]>`select * from service_catalog where is_active order by position, name`;
-    const inquiries = await tx<Inquiry[]>`
-      select i.*, s.name as service_name from service_inquiries i join service_catalog s on s.id = i.service_id
-      where i.client_id = ${actor.clientId!} order by i.created_at desc`;
-    const ctx = await asSystem(tx, actor, () => clientContext(tx, actor.clientId!));
-    const open = inquiries.filter((i) => i.status === "received" || i.status === "in_review").map((i) => i.service_id);
-    const recs = settings.recommendations_enabled && !ctx.hide ? recommend(services, { category: ctx.category, owned: ctx.owned, requested: open }) : [];
-    return { services, inquiries, recommendations: recs, owned: ctx.owned, hidden: ctx.hide, category: ctx.category };
-  });
+  return withDb(actor, (tx) => marketplaceInTx(tx, actor, settings));
 }
 
 /** A single recommendation for the dashboard card (or null). */

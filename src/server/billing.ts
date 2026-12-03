@@ -43,41 +43,43 @@ async function recomputeInvoice(tx: Tx, invoiceId: string) {
            where i.id = ${invoiceId}`;
 }
 
-export async function getBilling(actor: Actor, projectId: string) {
-  return withDb(actor, async (tx) => {
-    await getProjectFor(tx, actor, projectId);
-    const base = await acceptedBaseline(tx, projectId);
-    const today = todayISO();
-    const invoiceRows = await tx<Omit<Invoice, "paid" | "balance" | "overdue">[]>`
-      select * from invoices where project_id = ${projectId} order by created_at`;
-    // Clients see confirmed payments plus pending ones they reported themselves (enforced by RLS).
-    const payments = await tx<Payment[]>`
-      select p.*, i.number as invoice_number from payments p left join invoices i on i.id = p.invoice_id
-      where p.project_id = ${projectId} order by coalesce(p.paid_on, p.created_at::date) desc, p.created_at desc`;
-    const confirmed = payments.filter((p) => p.status === "confirmed");
-    const invoices: Invoice[] = invoiceRows.map((i) => {
-      const paid = fromPaise(confirmed.filter((p) => p.invoice_id === i.id).reduce((s, p) => s + toPaise(p.amount), 0));
-      const balance = Math.max(0, fromPaise(toPaise(i.amount) - toPaise(paid)));
-      return { ...i, paid, balance, overdue: ["issued", "partially_paid"].includes(i.status) && !!i.due_date && i.due_date < today && balance > 0 };
-    });
-    const paidTotal = fromPaise(confirmed.reduce((s, p) => s + toPaise(p.amount), 0)
-      - payments.filter((p) => p.status === "refunded").reduce((s, p) => s + toPaise(p.amount), 0));
-    const contractTotal = base ? Number(base.total) : null;
-    const terms = base?.payment_terms ?? [];
-    return {
-      proposal: base ? { id: base.id, proposal_id: base.proposal_id, source: base.source, number: base.number, version_no: base.version_no, total: Number(base.total), currency: base.currency } : null,
-      advanceRequired: terms[0]?.amount ?? null,
-      advanceLabel: terms[0]?.label ?? null,
-      terms: terms.map((t) => ({ ...t, invoice: invoices.find((i) => i.payment_term_label === t.label && i.status !== "void") ?? null })),
-      invoices: actor.role === "client" ? invoices.filter((i) => i.status !== "draft") : invoices,
-      payments,
-      paidTotal,
-      contractTotal,
-      remaining: contractTotal == null ? null : Math.max(0, fromPaise(toPaise(contractTotal) - toPaise(paidTotal))),
-      outstandingInvoiced: fromPaise(invoices.filter((i) => ["issued", "partially_paid"].includes(i.status)).reduce((s, i) => s + toPaise(i.balance), 0)),
-      overdueInvoices: invoices.filter((i) => i.overdue),
-    };
+export async function getBillingInTx(tx: Tx, actor: Actor, projectId: string, opts: { skipProjectCheck?: boolean } = {}) {
+  if (!opts.skipProjectCheck) await getProjectFor(tx, actor, projectId);
+  const base = await acceptedBaseline(tx, projectId);
+  const today = todayISO();
+  const invoiceRows = await tx<Omit<Invoice, "paid" | "balance" | "overdue">[]>`
+    select * from invoices where project_id = ${projectId} order by created_at`;
+  // Clients see confirmed payments plus pending ones they reported themselves (enforced by RLS).
+  const payments = await tx<Payment[]>`
+    select p.*, i.number as invoice_number from payments p left join invoices i on i.id = p.invoice_id
+    where p.project_id = ${projectId} order by coalesce(p.paid_on, p.created_at::date) desc, p.created_at desc`;
+  const confirmed = payments.filter((p) => p.status === "confirmed");
+  const invoices: Invoice[] = invoiceRows.map((i) => {
+    const paid = fromPaise(confirmed.filter((p) => p.invoice_id === i.id).reduce((s, p) => s + toPaise(p.amount), 0));
+    const balance = Math.max(0, fromPaise(toPaise(i.amount) - toPaise(paid)));
+    return { ...i, paid, balance, overdue: ["issued", "partially_paid"].includes(i.status) && !!i.due_date && i.due_date < today && balance > 0 };
   });
+  const paidTotal = fromPaise(confirmed.reduce((s, p) => s + toPaise(p.amount), 0)
+    - payments.filter((p) => p.status === "refunded").reduce((s, p) => s + toPaise(p.amount), 0));
+  const contractTotal = base ? Number(base.total) : null;
+  const terms = base?.payment_terms ?? [];
+  return {
+    proposal: base ? { id: base.id, proposal_id: base.proposal_id, source: base.source, number: base.number, version_no: base.version_no, total: Number(base.total), currency: base.currency } : null,
+    advanceRequired: terms[0]?.amount ?? null,
+    advanceLabel: terms[0]?.label ?? null,
+    terms: terms.map((t) => ({ ...t, invoice: invoices.find((i) => i.payment_term_label === t.label && i.status !== "void") ?? null })),
+    invoices: actor.role === "client" ? invoices.filter((i) => i.status !== "draft") : invoices,
+    payments,
+    paidTotal,
+    contractTotal,
+    remaining: contractTotal == null ? null : Math.max(0, fromPaise(toPaise(contractTotal) - toPaise(paidTotal))),
+    outstandingInvoiced: fromPaise(invoices.filter((i) => ["issued", "partially_paid"].includes(i.status)).reduce((s, i) => s + toPaise(i.balance), 0)),
+    overdueInvoices: invoices.filter((i) => i.overdue),
+  };
+}
+
+export async function getBilling(actor: Actor, projectId: string) {
+  return withDb(actor, (tx) => getBillingInTx(tx, actor, projectId));
 }
 
 const invoiceSchema = z.object({

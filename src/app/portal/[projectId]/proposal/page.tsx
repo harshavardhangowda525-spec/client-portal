@@ -10,8 +10,12 @@ export const metadata = { title: "Proposal" };
 export default async function ClientProjectProposal({ params }: { params: Promise<{ projectId: string }> }) {
   const actor = await requireClient();
   const { projectId } = await params;
-  const linked = (await listProjectProposals(actor, projectId)).filter((p) => p.versions.length > 0);
-  const pending = (await unlinkedClientProposals(actor, actor.clientId!)).filter((p) => ["sent", "viewed", "changes_requested"].includes(p.status));
+  const [linkedRaw, pendingRaw] = await Promise.all([
+    listProjectProposals(actor, projectId),
+    unlinkedClientProposals(actor, actor.clientId!),
+  ]);
+  const linked = linkedRaw.filter((p) => p.versions.length > 0);
+  const pending = pendingRaw.filter((p) => ["sent", "viewed", "changes_requested"].includes(p.status));
   const all = [...linked.map((p) => ({ id: p.id, number: p.number, title: p.title, status: p.versions[0].status, total: Number(p.versions[0].total), valid_until: p.versions[0].valid_until })),
     ...pending.map((p) => ({ id: p.id, number: p.number, title: p.title, status: p.status, total: Number(p.total), valid_until: p.valid_until }))];
   if (all.length === 1) redirect(`/portal/proposals/${all[0].id}`);

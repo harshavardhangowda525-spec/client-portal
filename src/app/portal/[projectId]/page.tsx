@@ -1,15 +1,11 @@
 import Link from "next/link";
 import { requireClient } from "@/lib/session";
-import { projectOverview, clientActivity } from "@/server/dashboards";
-import { getBilling } from "@/server/billing";
-import { getPaymentDetails } from "@/server/maintenance";
-import { topRecommendation } from "@/server/marketplace";
+import { clientProjectHome } from "@/server/dashboards";
 import { Badge, Empty, MilestoneBadge, Money, Panel, ProgressBar, ProgressRing, ProjectBadge } from "@/components/ui";
 import { PayBox } from "@/components/views/pay-box";
 import { Icon } from "@/components/icons";
 import { fmtDate, PROJECT_TYPES, timeAgo, UPDATE_KINDS } from "@/lib/format";
 import { ApprovalResponse } from "./approval-response";
-import { getFeedbackRequest } from "@/server/referrals";
 
 export const metadata = { title: "Overview" };
 
@@ -22,27 +18,26 @@ export default async function Overview({ params }: { params: Promise<{ projectId
   const actor = await requireClient();
   const { projectId } = await params;
   const base = `/portal/${projectId}`;
-  const [o, fbReq, activity, billing, pd, rec] = await Promise.all([
-    projectOverview(actor, projectId), getFeedbackRequest(actor, projectId).catch((e) => { console.error("[feedback request]", e); return null; }), clientActivity(actor, projectId),
-    getBilling(actor, projectId), getPaymentDetails(), topRecommendation(actor),
-  ]);
+  const { o, askFeedback, activity, billing, pd, rec } = await clientProjectHome(actor, projectId);
   const unpaid = billing.invoices.filter((i) => ["issued", "partially_paid"].includes(i.status) && i.balance > 0)
     .sort((a, b) => (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999"));
   const nextInvoice = unpaid[0] ?? null;
   const reportedIds = new Set(billing.payments.filter((p) => p.status === "pending" && p.invoice_id).map((p) => p.invoice_id));
   const nextStep = o.pendingActions[0] ?? null;
+  const proposalHref = o.primaryProposalId ? `/portal/proposals/${o.primaryProposalId}` : `${base}/proposal`;
+  const previewHref = `${base}/preview?view=1`;
   const quick: { href: string; label: string; icon: Parameters<typeof Icon>[0]["name"]; tint: string }[] = [
-    { href: `${base}/preview`, label: "Preview website", icon: "monitor", tint: "blue" },
-    { href: `${base}/proposal`, label: "Review proposal", icon: "file", tint: "violet" },
-    { href: `${base}/preview`, label: "Approve design", icon: "check", tint: "green" },
-    { href: `${base}/preview#feedback`, label: "Request revision", icon: "pen", tint: "amber" },
+    { href: previewHref, label: "Preview website", icon: "monitor", tint: "blue" },
+    { href: proposalHref, label: "Review proposal", icon: "file", tint: "violet" },
+    { href: previewHref, label: "Approve design", icon: "check", tint: "green" },
+    { href: `${previewHref}#feedback`, label: "Request revision", icon: "pen", tint: "amber" },
     { href: `${base}/payments`, label: "Make payment", icon: "wallet", tint: "blue" },
     { href: `${base}/resolve`, label: "Contact support", icon: "chat", tint: "violet" },
     { href: "/portal/services", label: "Explore services", icon: "store", tint: "green" },
     { href: "/portal/referrals", label: "Refer a business", icon: "gift", tint: "amber" },
   ];
-  const askFeedback = fbReq?.workflow?.status === "awaiting_feedback" && !fbReq.feedback;
   const previewReady = o.latestPreview && o.latestPreview.status !== "superseded";
+  const previewApproved = o.latestPreview?.status === "approved";
   const stage = o.project.current_stage ?? o.current?.title ?? "Getting started";
 
   return (
@@ -58,12 +53,18 @@ export default async function Overview({ params }: { params: Promise<{ projectId
               <span className="small muted">Current stage: <strong style={{ color: "var(--text)" }}>{stage}</strong></span>
             </div>
             <div className="row" style={{ marginTop: 16 }}>
-              {previewReady ? (
-                <Link href={`${base}/preview`} className="btn btn-primary btn-lg"><Icon name="eye" /> View website preview</Link>
+              {previewReady && !previewApproved ? (
+                <Link href={previewHref} prefetch={false} className="btn btn-primary btn-lg"><Icon name="eye" /> View website preview</Link>
+              ) : previewApproved ? (
+                <Link href={`${base}/timeline`} prefetch={false} className="btn btn-primary btn-lg"><Icon name="timeline" /> See project progress</Link>
               ) : (
                 <span className="btn btn-lg" aria-disabled="true" title="Your preview will appear here once it is published"><Icon name="eye" /> Preview not ready yet</span>
               )}
-              <Link href={`${base}/timeline`} className="btn btn-lg btn-ghost">See timeline</Link>
+              {previewApproved ? (
+                <Link href={previewHref} prefetch={false} className="btn btn-lg btn-ghost"><Icon name="eye" /> Reopen preview</Link>
+              ) : (
+                <Link href={`${base}/timeline`} prefetch={false} className="btn btn-lg btn-ghost">See timeline</Link>
+              )}
             </div>
           </div>
           <ProgressRing value={o.progress} />
@@ -100,7 +101,7 @@ export default async function Overview({ params }: { params: Promise<{ projectId
         <h2 id="qa-h" style={{ marginBottom: 12 }}>Quick actions</h2>
         <div className="quick-grid stagger">
           {quick.map((q) => (
-            <Link key={q.label} href={q.href} className="quick"><span className={`tint ${q.tint}`} aria-hidden="true"><Icon name={q.icon} /></span>{q.label}</Link>
+            <Link key={q.label} href={q.href} prefetch={false} className="quick"><span className={`tint ${q.tint}`} aria-hidden="true"><Icon name={q.icon} /></span>{q.label}</Link>
           ))}
         </div>
       </section>

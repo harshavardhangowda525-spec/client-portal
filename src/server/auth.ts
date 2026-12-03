@@ -69,18 +69,21 @@ export async function login(emailRaw: string, password: string, ip?: string | nu
 export async function actorFromToken(token: string | undefined | null): Promise<Actor | null> {
   if (!token || token.length > 200) return null;
   return withDb(SYSTEM, async (tx) => {
-    const [row] = await tx<(Actor & { session_id: string; last_seen_at: Date })[]>`
-      select s.id as session_id, s.last_seen_at, u.id as "userId", u.role, u.client_id as "clientId", u.name, u.email
-      from sessions s
-      join users u on u.id = s.user_id
-      left join client_profiles cp on cp.id = u.client_id
-      where s.token_hash = ${sha256(token)} and s.expires_at > now()
-        and u.disabled_at is null and cp.portal_access_revoked_at is null`;
-    if (!row) return null;
-    if (Date.now() - new Date(row.last_seen_at).getTime() > 5 * 60_000) {
-      await tx`update sessions set last_seen_at = now() where id = ${row.session_id}`;
-    }
-    return { userId: row.userId, role: row.role, clientId: row.clientId, name: row.name, email: row.email };
+    const [row] = await tx<Actor[]>`
+      with hit as (
+        select s.id as session_id, s.last_seen_at, u.id as "userId", u.role, u.client_id as "clientId", u.name, u.email
+        from sessions s
+        join users u on u.id = s.user_id
+        left join client_profiles cp on cp.id = u.client_id
+        where s.token_hash = ${sha256(token)} and s.expires_at > now()
+          and u.disabled_at is null and cp.portal_access_revoked_at is null
+      ), touch as (
+        update sessions set last_seen_at = now()
+        from hit
+        where sessions.id = hit.session_id and hit.last_seen_at < now() - interval '5 minutes'
+      )
+      select "userId", role, "clientId", name, email from hit`;
+    return row ? { userId: row.userId, role: row.role, clientId: row.clientId, name: row.name, email: row.email } : null;
   });
 }
 

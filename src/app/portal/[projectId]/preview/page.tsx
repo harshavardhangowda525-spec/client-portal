@@ -1,3 +1,5 @@
+import { cookies, headers } from "next/headers";
+import { redirect } from "next/navigation";
 import { requireClient } from "@/lib/session";
 import { listPreviews } from "@/server/content";
 import { Empty, PageHead, Panel, PreviewBadge } from "@/components/ui";
@@ -27,10 +29,9 @@ function ApprovalSteps({ status, hadChanges }: { status: string; hadChanges: boo
   );
 }
 
-export default async function PreviewPage({ params, searchParams }: { params: Promise<{ projectId: string }>; searchParams: Promise<{ v?: string }> }) {
+export default async function PreviewPage({ params, searchParams }: { params: Promise<{ projectId: string }>; searchParams: Promise<{ v?: string; view?: string }> }) {
   const actor = await requireClient();
-  const { projectId } = await params;
-  const { v } = await searchParams;
+  const [{ projectId }, { v, view }, jar, hdrs] = await Promise.all([params, searchParams, cookies(), headers()]);
   const previews = await listPreviews(actor, projectId);
   if (previews.length === 0) {
     return (
@@ -45,17 +46,28 @@ export default async function PreviewPage({ params, searchParams }: { params: Pr
     );
   }
   const current = previews.find((p) => p.id === v) ?? previews[0];
+  // Once the client has approved ("gone with") this preview — or already opened this shared preview link once and
+  // re-opens the portal link externally — send them straight to the main dashboard so they can view any other section.
+  if (!actor.viewAs && !v && view !== "1") {
+    const seen = (jar.get("iwa_seen_preview")?.value ?? "").split(",").filter(Boolean);
+    const referer = hdrs.get("referer") ?? "";
+    const fromPortal = referer.includes("/portal/") && !referer.includes("/login");
+    if (current.status === "approved" || (!fromPortal && seen.includes(current.id))) {
+      redirect(`/portal/${projectId}`);
+    }
+  }
   const open = current.status === "ready_for_review" || (current.status === "changes_requested" && current.id === previews[0].id);
   return (
     <>
       <PageHead eyebrow="Review Studio" title={current.title || `Preview version ${current.version_no}`}
         sub={<>Version {current.version_no} · published {fmtDate(current.published_at)} · <PreviewBadge status={current.status} /></>}
         actions={<>
+          <Link className="btn" href={`/portal/${projectId}`}><Icon name="home" /> Main dashboard</Link>
           <Link className="btn" href={`/portal/${projectId}/resolve?tab=visual&preview=${current.id}`}><Icon name="pen" /> Give visual feedback</Link>
           <a className="btn btn-primary" href={current.url} target="_blank" rel="noopener noreferrer"><Icon name="external" /> Open in new tab</a>
         </>} />
       <ApprovalSteps status={current.status} hadChanges={previews.some((p) => p.version_no < current.version_no && p.status === "changes_requested")} />
-      <PreviewViewer url={current.url} embedBlocked={current.embed_blocked} />
+      <PreviewViewer previewId={current.id} url={current.url} embedBlocked={current.embed_blocked} recordVisit={!actor.viewAs} />
       <div className="grid grid-main section" style={{ alignItems: "start" }}>
         <div className="stack">
           {current.notes && <Panel title="Notes from the team"><p className="muted pre">{current.notes}</p></Panel>}
@@ -77,7 +89,7 @@ export default async function PreviewPage({ params, searchParams }: { params: Pr
           </Panel>
         </div>
         <div className="stack">
-          {open && <Panel title="Your review"><PreviewReview previewId={current.id} /><p className="tiny faint" style={{ margin: "10px 0 0" }}>Approving records this version, the time and your name. It never adds charges or changes your signed agreement.</p></Panel>}
+          {open && <Panel title="Your review"><PreviewReview previewId={current.id} projectId={projectId} /><p className="tiny faint" style={{ margin: "10px 0 0" }}>Approving records this version, the time and your name. It never adds charges or changes your signed agreement.</p></Panel>}
           {current.status === "approved" && <div className="notice success">You approved this version{current.reviewed_at ? ` on ${fmtDate(current.reviewed_at)}` : ""}.</div>}
           <Panel title="Version history">
             <div className="list">

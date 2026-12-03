@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { requireClient } from "@/lib/session";
-import { clientProjects } from "@/server/dashboards";
+import { getClientShellSummary } from "@/server/dashboards";
 import { listClientProposals } from "@/server/proposals";
 import { Money, ProposalBadge } from "@/components/ui";
 import { ClientShell } from "@/components/client-shell";
@@ -12,7 +12,7 @@ export const metadata = { title: "Your projects" };
 
 export default async function PortalHome() {
   const actor = await requireClient();
-  const [projects, proposals] = await Promise.all([clientProjects(actor), listClientProposals(actor)]);
+  const [{ projects }, proposals] = await Promise.all([getClientShellSummary(actor), listClientProposals(actor)]);
   const awaiting = proposals.filter((p) => ["sent", "viewed"].includes(p.status));
   // A project's own proposal is shown on that project's page, so only unlinked ones keep the client here.
   if (projects.length === 1 && !awaiting.some((p) => !p.project_id)) redirect(`/portal/${projects[0].id}`);

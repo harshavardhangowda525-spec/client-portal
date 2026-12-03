@@ -4,7 +4,7 @@ import { useState } from "react";
 import { ActionForm, Submit } from "@/components/forms";
 import { reviewPreviewAction } from "@/app/actions/shared";
 
-export function PreviewReview({ previewId }: { previewId: string }) {
+export function PreviewReview({ previewId, projectId }: { previewId: string; projectId: string }) {
   const [mode, setMode] = useState<"" | "approved" | "changes_requested">("");
   if (!mode) {
     return (
@@ -16,7 +16,7 @@ export function PreviewReview({ previewId }: { previewId: string }) {
     );
   }
   return (
-    <ActionForm action={reviewPreviewAction.bind(null, previewId)} className="stack" toast>
+    <ActionForm action={reviewPreviewAction.bind(null, previewId)} className="stack" toast redirectTo={mode === "approved" ? `/portal/${projectId}` : undefined}>
       <input type="hidden" name="decision" value={mode} />
       <div className="field">
         <label htmlFor="note">{mode === "approved" ? "Anything to add? (optional)" : "What should we change?"}</label>

@@ -1,11 +1,20 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "../icons";
 
-export function PreviewViewer({ url, embedBlocked }: { url: string; embedBlocked: boolean }) {
+export function PreviewViewer({ previewId, url, embedBlocked, recordVisit }: { previewId?: string; url: string; embedBlocked: boolean; recordVisit?: boolean }) {
   const [device, setDevice] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const wrap = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!previewId || !recordVisit) return;
+    const match = /(?:^|;\s*)iwa_seen_preview=([^;]*)/.exec(document.cookie);
+    const prev = match ? decodeURIComponent(match[1]).split(",").filter(Boolean) : [];
+    if (!prev.includes(previewId)) {
+      const next = [previewId, ...prev].slice(0, 12).join(",");
+      document.cookie = `iwa_seen_preview=${encodeURIComponent(next)}; path=/portal; max-age=2592000; SameSite=Lax`;
+    }
+  }, [previewId, recordVisit]);
   const fullscreen = () => { const el = wrap.current; if (!el) return; if (document.fullscreenElement) void document.exitFullscreen(); else void el.requestFullscreen?.(); };
   if (embedBlocked) {
     return (

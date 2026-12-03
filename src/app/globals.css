@@ -46,7 +46,15 @@ body {
   font-feature-settings: "cv11", "ss01";
 }
 
-a { color: var(--blue-2); text-decoration: none; }
+a { color: var(--blue-2); text-decoration: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+button, summary, input, select, textarea, label { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
+.nav-progress {
+  position: fixed; top: 0; left: 0; right: 0; height: 2.5px; z-index: 90; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--blue), var(--violet), var(--blue-2));
+  background-size: 200% 100%; animation: nav-slide 0.9s linear infinite;
+}
+@keyframes nav-slide { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 a:hover { color: #9cc4ff; }
 h1, h2, h3, h4 { margin: 0; font-weight: 600; letter-spacing: -0.015em; line-height: 1.25; }
 h1 { font-size: 1.6rem; }
@@ -364,6 +372,10 @@ dialog.modal[open] { animation: page-in 0.3s var(--ease); }
   .grid-main { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 860px) {
+  body { background-attachment: scroll; }
+  .glass { backdrop-filter: none; -webkit-backdrop-filter: none; }
+  html:not([data-theme="light"]) .glass { background: rgba(10, 18, 40, 0.88); }
+  .page-anim { animation-duration: 0.2s; }
   .app { grid-template-columns: minmax(0, 1fr); }
   .sidebar { position: fixed; z-index: 50; left: 0; top: 0; width: 280px; transform: translateX(-100%); transition: transform 0.3s var(--ease); background: rgba(6, 12, 30, 0.96); }
   .app[data-nav-open="true"] .sidebar { transform: none; box-shadow: 20px 0 60px rgba(0,0,0,0.6); }

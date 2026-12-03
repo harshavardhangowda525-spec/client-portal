@@ -3,20 +3,12 @@ import { Shell, type NavGroup } from "./shell";
 import { initials } from "./ui";
 import { Icon } from "./icons";
 import { logoutAction } from "@/app/actions/auth";
-import { clientProjects } from "@/server/dashboards";
-import { unreadMessageCount, unreadNotificationCount } from "@/server/content";
-import { listClientProposals } from "@/server/proposals";
+import { getClientShellSummary } from "@/server/dashboards";
 import type { Actor } from "@/lib/db";
 import Link from "next/link";
 
 export async function ClientShell({ actor, projectId, children }: { actor: Actor; projectId?: string; children: ReactNode }) {
-  const [projects, unreadNotes, unreadMsgs, proposals] = await Promise.all([
-    clientProjects(actor),
-    unreadNotificationCount(actor),
-    projectId ? unreadMessageCount(actor, projectId) : Promise.resolve(0),
-    listClientProposals(actor),
-  ]);
-  const awaiting = proposals.filter((p) => ["sent", "viewed"].includes(p.status)).length;
+  const { projects, unreadNotes, unreadMsgs, awaitingProposals: awaiting } = await getClientShellSummary(actor, projectId);
   const pid = projectId ?? projects[0]?.id;
   const groups: NavGroup[] = [];
   if (pid) {
@@ -27,7 +19,7 @@ export async function ClientShell({ actor, projectId, children }: { actor: Actor
         { href: base, label: "Overview", icon: "home", exact: true },
         { href: `${base}/timeline`, label: "Timeline", icon: "timeline" },
         { href: `${base}/proposal`, label: "Proposal", icon: "file" },
-        { href: `${base}/preview`, label: "Review Studio", icon: "eye" },
+        { href: `${base}/preview?view=1`, label: "Review Studio", icon: "eye" },
         { href: `${base}/app`, label: "App review", icon: "phone" },
         { href: `${base}/payments`, label: "Invoices & payments", icon: "wallet" },
         { href: `${base}/maintenance`, label: "Maintenance & billing", icon: "wrench" },

@@ -7,6 +7,7 @@ import { getBusiness, getTaxConfig } from "./pricing";
 import { AppError, notFound } from "@/lib/errors";
 import { addDays, addMonths, daysBetween, istDate, istToday } from "@/lib/dates";
 import { appUrl, integrations } from "@/lib/config";
+import { invalidateMemo, memoTtl } from "@/lib/memo";
 import { formatMoney, fromPaise, toPaise } from "@/lib/money";
 
 // ---------------------------------------------------------------------------
@@ -46,7 +47,7 @@ export async function getMaintenanceSettings(tx?: Tx): Promise<MaintenanceSettin
     const [r] = await t<{ value: Partial<MaintenanceSettings> }[]>`select value from app_settings where key = 'maintenance'`;
     return { ...DEFAULT_SETTINGS, ...(r?.value ?? {}) };
   };
-  return tx ? run(tx) : withDb(SYSTEM, run);
+  return tx ? run(tx) : memoTtl("settings:maintenance", 60_000, () => withDb(SYSTEM, run));
 }
 
 const lines = z.union([z.array(z.string()), z.string()]).transform((v) => (Array.isArray(v) ? v : v.split("\n")).map((x) => x.trim()).filter(Boolean).slice(0, 30));
@@ -73,18 +74,22 @@ const settingsSchema = z.object({
 export async function saveMaintenanceSettings(actor: Actor, input: unknown) {
   assertAdmin(actor);
   const d = parse(settingsSchema, input);
-  return withDb(actor, async (tx) => {
+  const res = await withDb(actor, async (tx) => {
     await tx`insert into app_settings (key, value) values ('maintenance', ${tx.json(d as never)})
              on conflict (key) do update set value = excluded.value, updated_at = now()`;
     await audit(tx, actor, "maintenance.settings_updated", "settings", "maintenance", null, { trigger: d.trigger, free_months: d.free_months, default_fee: d.default_fee });
   });
+  invalidateMemo("settings:maintenance");
+  return res;
 }
 
 export async function getPaymentDetails(): Promise<PaymentDetails> {
-  return withDb(SYSTEM, async (tx) => {
-    const [r] = await tx<{ value: Partial<PaymentDetails> }[]>`select value from app_settings where key = 'payment_details'`;
-    return { upi_id: "", payee_name: "", account_holder: "", account_number: "", ifsc: "", bank_name: "", branch: "", instructions: "", ...(r?.value ?? {}) };
-  });
+  return memoTtl("settings:payment_details", 60_000, () =>
+    withDb(SYSTEM, async (tx) => {
+      const [r] = await tx<{ value: Partial<PaymentDetails> }[]>`select value from app_settings where key = 'payment_details'`;
+      return { upi_id: "", payee_name: "", account_holder: "", account_number: "", ifsc: "", bank_name: "", branch: "", instructions: "", ...(r?.value ?? {}) };
+    }),
+  );
 }
 
 const paymentDetailsSchema = z.object({
@@ -99,11 +104,13 @@ const paymentDetailsSchema = z.object({
 export async function savePaymentDetails(actor: Actor, input: unknown) {
   assertAdmin(actor);
   const d = parse(paymentDetailsSchema, input);
-  return withDb(actor, async (tx) => {
+  const res = await withDb(actor, async (tx) => {
     await tx`insert into app_settings (key, value) values ('payment_details', ${tx.json(d as never)})
              on conflict (key) do update set value = excluded.value, updated_at = now()`;
     await audit(tx, actor, "settings.payment_details_updated", "settings", "payment_details", null, { upi_id: d.upi_id ? "set" : "empty", bank: d.account_number ? "set" : "empty" });
   });
+  invalidateMemo("settings:payment_details");
+  return res;
 }
 
 export { upiLink } from "@/lib/upi";

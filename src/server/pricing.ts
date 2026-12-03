@@ -3,6 +3,7 @@ import { withDb, SYSTEM, assertAdmin, audit, type Actor, type Tx } from "./core"
 import { parse, text, optText } from "./validate";
 import { AppError, notFound } from "@/lib/errors";
 import { company } from "@/lib/config";
+import { invalidateMemo, memoTtl } from "@/lib/memo";
 import { toPaise } from "@/lib/money";
 import type { TaxConfig } from "@/lib/proposal-calc";
 
@@ -34,20 +35,25 @@ async function readSetting<T>(tx: Tx, key: string): Promise<T | null> {
 
 /** Business details shown on proposals and invoices. Database values override env defaults. */
 export async function getBusiness(): Promise<Business> {
-  return withDb(SYSTEM, async (tx) => {
-    const b = (await readSetting<Partial<Business>>(tx, "business")) ?? {};
-    const [logo] = await tx`select 1 from app_assets where key = 'logo'`;
-    const env = company();
-    return {
-      name: b.name || env.name, tagline: b.tagline || "Websites. Mobile Apps. Digital Growth.", email: b.email || env.email,
-      phone: b.phone || env.phone, address: b.address || env.address, tax_id: b.tax_id || env.taxId, website: b.website || "", hasLogo: !!logo,
-    };
-  });
+  return memoTtl("settings:business", 60_000, () =>
+    withDb(SYSTEM, async (tx) => {
+      const [row] = await tx<{ b: Partial<Business> | null; has_logo: boolean }[]>`
+        select
+          (select value from app_settings where key = 'business') as b,
+          exists (select 1 from app_assets where key = 'logo') as has_logo`;
+      const b = row?.b ?? {};
+      const env = company();
+      return {
+        name: b.name || env.name, tagline: b.tagline || "Websites. Mobile Apps. Digital Growth.", email: b.email || env.email,
+        phone: b.phone || env.phone, address: b.address || env.address, tax_id: b.tax_id || env.taxId, website: b.website || "", hasLogo: !!row?.has_logo,
+      };
+    }),
+  );
 }
 
 export async function getTaxConfig(tx?: Tx): Promise<TaxConfig> {
   const run = async (t: Tx) => (await readSetting<TaxConfig>(t, "tax")) ?? { enabled: false, label: "GST", rate: 18, apply_to_external: false };
-  return tx ? run(tx) : withDb(SYSTEM, run);
+  return tx ? run(tx) : memoTtl("settings:tax", 60_000, () => withDb(SYSTEM, run));
 }
 
 export async function getProposalDefaults(tx?: Tx): Promise<ProposalDefaults> {
@@ -55,29 +61,33 @@ export async function getProposalDefaults(tx?: Tx): Promise<ProposalDefaults> {
     validity_days: 15, revisions: 2, warranty_days: 30, warranty_terms: "", terms: "", discount_applies_to_external: false,
     ...((await readSetting<ProposalDefaults>(t, "proposal_defaults")) ?? {}),
   });
-  return tx ? run(tx) : withDb(SYSTEM, run);
+  return tx ? run(tx) : memoTtl("settings:proposal_defaults", 60_000, () => withDb(SYSTEM, run));
 }
 
 export async function saveSetting(actor: Actor, key: keyof typeof SCHEMAS, input: unknown) {
   assertAdmin(actor);
   const value = parse(SCHEMAS[key], input);
-  return withDb(actor, async (tx) => {
+  const res = await withDb(actor, async (tx) => {
     await tx`insert into app_settings (key, value) values (${key}, ${tx.json(value as never)})
              on conflict (key) do update set value = excluded.value, updated_at = now()`;
     await audit(tx, actor, "settings.updated", "settings", key, null, { key });
   });
+  invalidateMemo(`settings:${key}`);
+  return res;
 }
 
 export async function getLogo() {
-  return withDb(SYSTEM, async (tx) => {
-    const [l] = await tx<{ mime_type: string; data: Buffer; updated_at: Date }[]>`select mime_type, data, updated_at from app_assets where key = 'logo'`;
-    return l ?? null;
-  });
+  return memoTtl("settings:logo", 60_000, () =>
+    withDb(SYSTEM, async (tx) => {
+      const [l] = await tx<{ mime_type: string; data: Buffer; updated_at: Date }[]>`select mime_type, data, updated_at from app_assets where key = 'logo'`;
+      return l ?? null;
+    }),
+  );
 }
 
 export async function saveLogo(actor: Actor, file: { type: string; data: Buffer } | null) {
   assertAdmin(actor);
-  return withDb(actor, async (tx) => {
+  const res = await withDb(actor, async (tx) => {
     if (!file) { await tx`delete from app_assets where key = 'logo'`; return; }
     if (!["image/png", "image/jpeg"].includes(file.type)) throw new AppError("The logo must be a PNG or JPEG image.");
     if (file.data.length > 1024 * 1024) throw new AppError("The logo must be 1 MB or smaller.");
@@ -85,6 +95,9 @@ export async function saveLogo(actor: Actor, file: { type: string; data: Buffer 
              on conflict (key) do update set mime_type = excluded.mime_type, data = excluded.data, updated_at = now()`;
     await audit(tx, actor, "settings.logo_updated", "settings", "logo", null);
   });
+  invalidateMemo("settings:logo");
+  invalidateMemo("settings:business");
+  return res;
 }
 
 // ---------------------------------------------------------------------------

@@ -475,36 +475,54 @@ export async function getProposal(actor: Actor, proposalId: string, versionId?: 
   if (!/^[0-9a-f-]{36}$/i.test(proposalId)) throw notFound("Proposal not found.");
   return withDb(actor, async (tx) => {
     if (actor.role === "admin") await expireStale(tx);
-    const [p] = await tx<{ id: string; number: string; title: string; project_type: string; client_id: string; project_id: string | null;
-      assigned_to: string | null; cancelled_at: Date | null; created_at: Date }[]>`select * from proposals where id = ${proposalId}`;
-    if (!p) throw notFound("Proposal not found.");
-    if (actor.role === "client" && p.client_id !== actor.clientId) throw notFound("Proposal not found.");
-    const versions = await tx<ProposalVersion[]>`select * from proposal_versions where proposal_id = ${proposalId} order by version_no desc`;
+    const [head] = await tx<{
+      id: string; number: string; title: string; project_type: string; client_id: string; project_id: string | null;
+      assigned_to: string | null; cancelled_at: Date | null; created_at: Date;
+      c_id: string; c_business_name: string; c_owner_name: string; c_email: string; c_phone: string | null;
+    }[]>`
+      select p.*, c.id as c_id, c.business_name as c_business_name, c.owner_name as c_owner_name, c.email as c_email, c.phone as c_phone
+      from proposals p join client_profiles c on c.id = p.client_id
+      where p.id = ${proposalId}`;
+    if (!head) throw notFound("Proposal not found.");
+    if (actor.role === "client" && head.client_id !== actor.clientId) throw notFound("Proposal not found.");
+    const { c_id, c_business_name, c_owner_name, c_email, c_phone, ...p } = head;
+    const client = { id: c_id, business_name: c_business_name, owner_name: c_owner_name, email: c_email, phone: c_phone };
+
+    const [versions, comments] = await Promise.all([
+      tx<ProposalVersion[]>`select * from proposal_versions where proposal_id = ${proposalId} order by version_no desc`,
+      tx<{ id: string; kind: string; body: string; created_at: Date; version_id: string | null; author_name: string | null; author_role: string | null }[]>`
+        select c.id, c.kind, c.body, c.created_at, c.version_id, u.name as author_name, u.role as author_role
+        from proposal_comments c left join users u on u.id = c.author_id where c.proposal_id = ${proposalId} order by c.created_at`,
+    ]);
     if (versions.length === 0) throw notFound("Proposal not found.");
     for (const v of versions) v.status = effectiveProposalStatus(v);
     const selected = versions.find((v) => v.id === versionId) ?? versions[0];
-    const items = await tx<ProposalItem[]>`select * from proposal_items where version_id = ${selected.id} order by position`;
-    const [acceptance] = await tx<{ signer_name: string; accepted_at: Date; content_hash: string; version_no: number; ip: string | null; user_name: string; user_email: string }[]>`
-      select a.signer_name, a.accepted_at, a.content_hash, a.version_no, a.ip, u.name as user_name, u.email as user_email
-      from proposal_acceptances a join users u on u.id = a.user_id where a.version_id = ${selected.id}`;
-    const comments = await tx<{ id: string; kind: string; body: string; created_at: Date; version_id: string | null; author_name: string | null; author_role: string | null }[]>`
-      select c.id, c.kind, c.body, c.created_at, c.version_id, u.name as author_name, u.role as author_role
-      from proposal_comments c left join users u on u.id = c.author_id where c.proposal_id = ${proposalId} order by c.created_at`;
-    const [client] = await tx<{ id: string; business_name: string; owner_name: string; email: string; phone: string | null }[]>`
-      select id, business_name, owner_name, email, phone from client_profiles where id = ${p.client_id}`;
+
+    const [items, [acceptance]] = await Promise.all([
+      tx<ProposalItem[]>`select * from proposal_items where version_id = ${selected.id} order by position`,
+      tx<{ signer_name: string; accepted_at: Date; content_hash: string; version_no: number; ip: string | null; user_name: string; user_email: string }[]>`
+        select a.signer_name, a.accepted_at, a.content_hash, a.version_no, a.ip, u.name as user_name, u.email as user_email
+        from proposal_acceptances a join users u on u.id = a.user_id where a.version_id = ${selected.id}`,
+    ]);
+
     const base = { proposal: p, versions, version: selected, items, acceptance: acceptance ?? null, comments, client,
       hash: proposalHash(p.number, selected, items), isLatest: selected.id === versions[0].id };
     if (actor.role !== "admin") return { ...base, admin: null };
-    const [internal] = await tx<{ internal_notes: string | null; provider_costs: Record<string, number> }[]>`
-      select internal_notes, provider_costs from proposal_version_internal where version_id = ${selected.id}`;
-    const events = await tx<{ id: number; type: string; data: Record<string, unknown>; created_at: Date; actor_name: string | null; actor_role: string | null; version_id: string | null }[]>`
-      select e.id, e.type, e.data, e.created_at, u.name as actor_name, e.actor_role, e.version_id
-      from proposal_events e left join users u on u.id = e.actor_id where e.proposal_id = ${proposalId} order by e.created_at desc limit 200`;
-    const [{ users }] = await tx<{ users: number }[]>`select count(*)::int as users from users where client_id = ${p.client_id} and disabled_at is null`;
-    const [invite] = await tx<{ id: string }[]>`select id from client_invitations where client_id = ${p.client_id} and accepted_at is null and revoked_at is null and expires_at > now() limit 1`;
-    const projects = await tx<{ id: string; name: string; status: string }[]>`select id, name, status from projects where client_id = ${p.client_id} order by created_at desc`;
+
+    const [[internal], events, [portalCounts], projects] = await Promise.all([
+      tx<{ internal_notes: string | null; provider_costs: Record<string, number> }[]>`
+        select internal_notes, provider_costs from proposal_version_internal where version_id = ${selected.id}`,
+      tx<{ id: number; type: string; data: Record<string, unknown>; created_at: Date; actor_name: string | null; actor_role: string | null; version_id: string | null }[]>`
+        select e.id, e.type, e.data, e.created_at, u.name as actor_name, e.actor_role, e.version_id
+        from proposal_events e left join users u on u.id = e.actor_id where e.proposal_id = ${proposalId} order by e.created_at desc limit 200`,
+      tx<{ users: number; has_invite: boolean }[]>`
+        select
+          (select count(*)::int from users where client_id = ${p.client_id} and disabled_at is null) as users,
+          exists (select 1 from client_invitations where client_id = ${p.client_id} and accepted_at is null and revoked_at is null and expires_at > now()) as has_invite`,
+      tx<{ id: string; name: string; status: string }[]>`select id, name, status from projects where client_id = ${p.client_id} order by created_at desc`,
+    ]);
     const blockers = ["draft", "ready"].includes(selected.status) ? await sendBlockers(tx, selected) : [];
-    return { ...base, admin: { internal: internal ?? null, events, portalUsers: users, pendingInvite: !!invite, projects, blockers } };
+    return { ...base, admin: { internal: internal ?? null, events, portalUsers: portalCounts?.users ?? 0, pendingInvite: !!portalCounts?.has_invite, projects, blockers } };
   });
 }
 
@@ -530,12 +548,18 @@ export async function getWizardState(actor: Actor, proposalId: string) {
 // ---------------------------------------------------------------------------
 export async function listClientProposals(actor: Actor) {
   return withDb(actor, async (tx) => {
-    // RLS: only this client's proposals, and never drafts.
+    // RLS: only this client's proposals, and never drafts. Select scalar columns only (avoid reading large JSONB content).
     const rows = await tx<{ id: string; number: string; title: string; project_type: string; version_id: string; version_no: number; status: string;
       total: number; recurring_monthly: number; recurring_annual: number; valid_until: string; sent_at: Date | null; accepted_at: Date | null; project_id: string | null }[]>`
       select p.id, p.number, p.title, p.project_type, p.project_id, l.id as version_id, l.version_no, l.status, l.total, l.recurring_monthly, l.recurring_annual,
              l.valid_until, l.sent_at, l.accepted_at
-      from proposals p join (select distinct on (proposal_id) * from proposal_versions order by proposal_id, version_no desc) l on l.proposal_id = p.id
+      from proposals p join (
+        select distinct on (proposal_id) id, proposal_id, version_no, status, total, recurring_monthly, recurring_annual, valid_until, sent_at, accepted_at
+        from proposal_versions
+        ${actor.role === "client" && actor.clientId ? tx`where client_id = ${actor.clientId} and status not in ('draft', 'ready')` : tx``}
+        order by proposal_id, version_no desc
+      ) l on l.proposal_id = p.id
+      ${actor.role === "client" && actor.clientId ? tx`where p.client_id = ${actor.clientId}` : tx``}
       order by coalesce(l.sent_at, p.created_at) desc`;
     return rows.map((r) => ({ ...r, status: effectiveProposalStatus(r) }));
   });
@@ -704,10 +728,11 @@ export async function connectProject(actor: Actor, proposalId: string, opts: { p
   return projectId;
 }
 
-/** The accepted proposal for a project, used by billing as the commercial baseline. */
+/** The accepted proposal for a project, used by billing as the commercial baseline (scalar columns + milestones only). */
 export async function acceptedProposalForProject(tx: Tx, projectId: string) {
-  const [v] = await tx<(ProposalVersion & { number: string })[]>`
-    select v.*, p.number from proposal_versions v join proposals p on p.id = v.proposal_id
+  const [v] = await tx<(Pick<ProposalVersion, "id" | "proposal_id" | "version_no" | "total" | "currency" | "milestones"> & { number: string })[]>`
+    select v.id, v.proposal_id, v.version_no, v.total, v.currency, v.milestones, p.number
+    from proposal_versions v join proposals p on p.id = v.proposal_id
     where p.project_id = ${projectId} and v.status = 'accepted' order by v.accepted_at desc limit 1`;
   return v ?? null;
 }
@@ -746,7 +771,12 @@ export async function unlinkedClientProposals(actor: Actor, clientId: string) {
   return withDb(actor, async (tx) => {
     const rows = await tx<{ id: string; number: string; title: string; status: string; valid_until: string; total: number; version_no: number }[]>`
       select p.id, p.number, p.title, l.status, l.valid_until, l.total, l.version_no
-      from proposals p join (select distinct on (proposal_id) * from proposal_versions ${actor.role === "client" ? tx`where status <> 'draft'` : tx``} order by proposal_id, version_no desc) l on l.proposal_id = p.id
+      from proposals p join (
+        select distinct on (proposal_id) proposal_id, status, valid_until, total, version_no
+        from proposal_versions
+        where client_id = ${clientId} ${actor.role === "client" ? tx`and status not in ('draft', 'ready')` : tx``}
+        order by proposal_id, version_no desc
+      ) l on l.proposal_id = p.id
       where p.client_id = ${clientId} and p.project_id is null and p.cancelled_at is null order by p.created_at desc`;
     return rows.map((r) => ({ ...r, status: effectiveProposalStatus(r) }));
   });

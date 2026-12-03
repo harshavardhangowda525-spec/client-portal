@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { getActor } from "@/lib/session";
 import { inspectInvitation } from "@/server/clients";
 import { Empty } from "@/components/ui";
 import { InviteForm } from "./form";
@@ -9,6 +11,10 @@ export const dynamic = "force-dynamic";
 export default async function InvitePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   const inv = await inspectInvitation(token);
+  if (inv.state === "used") {
+    const actor = await getActor();
+    if (actor) redirect(actor.role === "admin" ? "/admin" : "/portal");
+  }
   return (
     <div className="auth">
       <div className="glass auth-card" style={{ maxWidth: 460 }}>

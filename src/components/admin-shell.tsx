@@ -4,12 +4,11 @@ import { Shell } from "./shell";
 import { initials } from "./ui";
 import { Icon } from "./icons";
 import { logoutAction } from "@/app/actions/auth";
-import { unreadNotificationCount } from "@/server/content";
-import { openActionCount } from "@/server/resolve";
+import { getAdminShellSummary } from "@/server/dashboards";
 import type { Actor } from "@/lib/db";
 
 export async function AdminShell({ actor, children }: { actor: Actor; children: ReactNode }) {
-  const [unread, resolveCount] = await Promise.all([unreadNotificationCount(actor), openActionCount(actor)]);
+  const { unread, resolveCount } = await getAdminShellSummary(actor);
   return (
     <Shell
       groups={[
