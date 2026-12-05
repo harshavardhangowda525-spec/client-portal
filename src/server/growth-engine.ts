@@ -288,7 +288,7 @@ export async function myWallet(actor: Actor) {
       select r.id, r.requested, r.applied, r.status, r.note, r.decision_note, r.created_at, s.name as service_name
       from credit_redemptions r left join service_catalog s on s.id = r.service_id where r.client_id = ${clientId} order by r.created_at desc limit 50`;
     const services = await tx<{ id: string; name: string; summary: string; category: string; price_label: string | null }[]>`
-      select id, name, summary, category, price_label from service_catalog where is_active and category in ('care', 'websites', 'ai_automation', 'software', 'apps') order by position, name`;
+      select id, name, summary, category, price_label from service_catalog where is_active order by (category = 'care') desc, position, name`;
     return { settings: { maxBillPercent: s.max_bill_percent, pendingDays: s.pending_days, expiryMonths: s.expiry_months }, balance, history, redemptions, services };
   });
 }
@@ -780,6 +780,30 @@ export async function myOffers(actor: Actor) {
   });
 }
 
+const MESSAGE_TYPES = ["offer", "credits_pending", "credits_approved", "credits_redeem", "credits_unused", "credits_expiring", "tier_up", "referral_update", "referral_success", "reward_eligible"];
+
+/** Offer & rewards inbox: the client's own growth notifications (newest first). */
+export async function myOfferMessages(actor: Actor, limit = 40) {
+  clientOnly(actor);
+  return withDb(actor, (tx) => tx<{ id: string; type: string; title: string; body: string | null; link: string | null; read_at: Date | null; created_at: Date }[]>`
+    select id, type, title, body, link, read_at, created_at from notifications where user_id = ${actor.userId} and type = any(${MESSAGE_TYPES}::text[])
+    order by created_at desc limit ${limit}`);
+}
+
+/** True when a signing-in client should land on the offers page first. */
+export async function showOffersOnLogin(userId: string) {
+  const s = await getGrowthSettings();
+  if (!s.enabled || !isUuid(userId)) return false;
+  const [r] = await withDb(SYSTEM, (tx) => tx<{ show: boolean }[]>`
+    select c.offers_on_login and (
+      exists (select 1 from campaign_recipients r join offer_campaigns o on o.id = r.campaign_id where r.client_id = c.id and r.status = 'active' and o.status = 'active' and o.starts_on <= ${istToday()})
+      or exists (select 1 from credit_ledger l where l.client_id = c.id and ((l.kind in ('earn', 'adjust') and l.status = 'approved' and l.remaining > 0 and l.expires_at > now()) or (l.kind = 'earn' and l.status = 'pending')))
+      or exists (select 1 from coupons k where k.is_active and k.campaign_id is null and k.kind <> 'welcome' and (k.audience in ('everyone', 'clients') or k.client_id = c.id) and k.starts_at <= now() and (k.ends_at is null or k.ends_at > now()))
+    ) as show
+    from users u join client_profiles c on c.id = u.client_id where u.id = ${userId} and u.role = 'client'`);
+  return !!r?.show;
+}
+
 // ---------------------------------------------------------------------------
 // Follow-ups (consented, deduplicated, limited)
 // ---------------------------------------------------------------------------
@@ -876,6 +900,11 @@ export async function removePushSubscription(actor: Actor, endpoint: string) {
 export async function pushStatus(actor: Actor) {
   const [r] = await withDb(actor, (tx) => tx<{ n: number }[]>`select count(*)::int as n from push_subscriptions where user_id = ${actor.userId}`);
   return { configured: pushConfigured(), publicKey: vapidPublicKey(), devices: r.n };
+}
+
+export async function sendTestPush(actor: Actor) {
+  await withDb(SYSTEM, (tx) => tx`insert into notifications (user_id, type, title, body, link, push_state)
+    values (${actor.userId}, 'test', 'Test notification', 'Notifications are working on this device.', ${actor.role === "admin" ? "/admin" : "/portal"}, 'pending')`);
 }
 
 /** Send pending notifications as web push. Safe to call often; each notification is attempted once. */

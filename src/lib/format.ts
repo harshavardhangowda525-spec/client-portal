@@ -79,6 +79,7 @@ export const PAYMENT_METHODS: Record<string, string> = {
   cheque: "Cheque",
   card_offline: "Card (offline terminal)",
   razorpay: "Razorpay",
+  credits: "Infinity Credits",
   other: "Other",
 };
 

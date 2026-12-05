@@ -25,6 +25,10 @@ export async function loginAction(_: ActionState, fd: FormData): Promise<ActionS
     const s = await login(email, password, ip, ua);
     await setSessionCookie(s.token, s.expires);
     dest = safeNext(fd.get("next"), s.role);
+    // Clients see their offers first (when they have any and haven't turned this off), unless a deep link was requested.
+    if (s.role === "client" && dest === "/portal") {
+      try { if (await (await import("@/server/growth-engine")).showOffersOnLogin(s.userId)) dest = "/portal/offers?welcome=1"; } catch (e) { console.error("[offers on login]", e); }
+    }
   } catch (e) {
     if (e instanceof AppError) return { ok: false, error: e.message };
     console.error("[login]", e);

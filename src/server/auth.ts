@@ -63,7 +63,7 @@ export async function login(emailRaw: string, password: string, ip?: string | nu
     throw new AppError("Incorrect email or password.", "unauthenticated");
   }
   const session = await createSession(user.id, ip, ua);
-  return { ...session, role: user.role as Actor["role"] };
+  return { ...session, role: user.role as Actor["role"], userId: user.id as string };
 }
 
 export async function actorFromToken(token: string | undefined | null): Promise<Actor | null> {
