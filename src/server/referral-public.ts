@@ -36,7 +36,15 @@ export async function landing(token: string, ip?: string | null) {
   const testimonials = await withDb(SYSTEM, (tx) => tx<{ comments: string; overall: number; owner_name: string; business_name: string }[]>`
     select f.comments, f.overall, c.owner_name, c.business_name from project_feedback f join client_profiles c on c.id = f.client_id
     where f.testimonial_consent and f.testimonial_approved and f.comments is not null and length(f.comments) > 10 order by f.created_at desc limit 6`);
+  // The referrer's name is shown only when that client has turned it on; never any other detail.
+  const [ref] = await withDb(SYSTEM, (tx) => tx<{ show: boolean; owner_name: string; business_name: string }[]>`
+    select show_name_to_referrals as show, owner_name, business_name from client_profiles where id = ${link.client_id}`);
+  const catalogue = await withDb(SYSTEM, (tx) => tx<{ slug: string; name: string; summary: string; category: string; icon: string; benefits: string[]; price_label: string | null }[]>`
+    select slug, name, summary, category, icon, benefits, price_label from service_catalog where is_active order by position, name`);
+  const g = await (await import("./growth-engine")).getGrowthSettings();
   return {
+    referrer: ref?.show ? { name: ref.owner_name.split(" ")[0], business: ref.business_name } : null,
+    catalogue, welcome: g.enabled && g.welcome.enabled ? g.welcome : null,
     headline: s.landing_headline, intro: s.landing_intro, services: s.landing_services, problems: s.landing_problems, company: company().name,
     testimonials: testimonials.map((t) => ({ quote: t.comments.slice(0, 400), rating: t.overall, name: `${t.owner_name.split(" ")[0]}, ${t.business_name}` })),
   };

@@ -210,6 +210,14 @@ create index push_subscriptions_user_idx on push_subscriptions (user_id);
 alter table notifications add column push_state text not null default 'none' check (push_state in ('none', 'pending', 'sent', 'skipped'));
 create index notifications_push_idx on notifications (push_state, created_at) where push_state = 'pending';
 
+-- Public AI consultant on referral pages: stateless (no messages stored), rate-limited per hashed IP per day.
+create table public_consult_usage (
+  ip_hash text not null,
+  day     date not null,
+  count   int not null default 0,
+  primary key (ip_hash, day)
+);
+
 -- ---------------------------------------------------------------------------
 -- Row-level security
 -- ---------------------------------------------------------------------------
@@ -217,7 +225,7 @@ do $$
 declare t text;
 begin
   foreach t in array array['credit_redemptions', 'credit_ledger', 'offer_campaigns', 'coupons', 'coupon_redemptions',
-                           'campaign_recipients', 'campaign_messages', 'follow_up_log', 'push_subscriptions'] loop
+                           'campaign_recipients', 'campaign_messages', 'follow_up_log', 'push_subscriptions', 'public_consult_usage'] loop
     execute format('alter table %I enable row level security', t);
     execute format('alter table %I force row level security', t);
     execute format('create policy staff_all on %I for all using (app_is_staff()) with check (app_is_staff())', t);

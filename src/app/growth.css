@@ -32,7 +32,7 @@ html[data-theme="light"] .ge-ring { background: linear-gradient(#fff, #fff) padd
 .ge-title { font-family: var(--ge-head); font-size: clamp(28px, 4.2vw, 50px); font-weight: 700; line-height: 1.04; letter-spacing: -0.03em; }
 .ge-grad { background: linear-gradient(90deg, #7fb2ff, #b9a3ff, #ff9ad5); -webkit-background-clip: text; background-clip: text; color: transparent; }
 html[data-theme="light"] .ge-grad { background: linear-gradient(90deg, #2563eb, #6d5df5, #c2418f); -webkit-background-clip: text; background-clip: text; }
-.ge-chip { align-self: flex-start; display: inline-flex; gap: 8px; align-items: center; padding: 6px 12px 6px 6px; border-radius: 99px; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+.ge-chip { align-self: flex-start; justify-self: start; display: inline-flex; gap: 8px; align-items: center; padding: 6px 12px 6px 6px; border-radius: 99px; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
   background: rgba(242, 198, 109, 0.12); border: 1px solid rgba(242, 198, 109, 0.35); color: var(--ge-gold); }
 .ge-chip .dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: linear-gradient(135deg, #f2c66d, #e39b2d); color: #2a1a00; font-size: 11px; }
 .ge-chip.silver { background: rgba(174, 184, 206, 0.12); border-color: rgba(174, 184, 206, 0.35); color: var(--text-2); }
@@ -180,4 +180,28 @@ html[data-theme="light"] .btn.ge-btn-p { background: linear-gradient(135deg, #25
   @keyframes ge-pop { from { transform: scale(0.3); opacity: 0; } }
   @keyframes ge-draw { to { stroke-dashoffset: 0; } }
   .ge-arc { transition: stroke-dasharray 1.2s cubic-bezier(0.22, 1, 0.36, 1); }
+}
+
+/* Prospect landing + consultant */
+.ge-landing { max-width: 1160px; margin: 0 auto; padding: 28px clamp(16px, 3vw, 32px) 64px; }
+.ge-hero { padding: clamp(26px, 5vw, 56px) clamp(20px, 4vw, 48px); display: grid; gap: 18px; }
+.ge-hero .ge-title { font-size: clamp(32px, 5.4vw, 64px); }
+.ge-welcome { display: inline-flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 16px; border-radius: 16px; background: linear-gradient(90deg, rgba(242,198,109,.16), rgba(255,122,198,.12)); border: 1px solid rgba(242,198,109,.4); font-size: 14px; }
+.ge-welcome strong { color: var(--ge-gold); }
+.ge-cat { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 12px; }
+.ge-cat .item { padding: 18px; border-radius: 18px; border: 1px solid var(--ge-bd); background: var(--ge-sf2); display: flex; flex-direction: column; gap: 6px; transition: transform .25s, border-color .25s; }
+.ge-cat .item:hover { transform: translateY(-3px); border-color: rgba(139,124,255,.5); }
+.ge-chat { display: flex; flex-direction: column; gap: 12px; }
+.ge-chat-list { display: flex; flex-direction: column; gap: 10px; max-height: 420px; min-height: 220px; overflow-y: auto; padding-right: 4px; }
+.ge-bubble { max-width: 88%; padding: 12px 14px; border-radius: 16px; font-size: 14px; border: 1px solid var(--ge-bd); }
+.ge-bubble.assistant { background: var(--ge-sf2); align-self: flex-start; border-bottom-left-radius: 6px; }
+.ge-bubble.user { background: linear-gradient(135deg, rgba(61,139,255,.25), rgba(139,124,255,.25)); align-self: flex-end; border-bottom-right-radius: 6px; }
+.ge-svc { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--ge-sf); border: 1px solid var(--ge-bd); }
+.ge-typing { display: inline-flex; gap: 4px; } .ge-typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); display: inline-block; }
+.ge-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; counter-reset: s; }
+.ge-steps li { list-style: none; padding: 16px; border-radius: 16px; border: 1px solid var(--ge-bd); background: var(--ge-sf2); }
+.ge-steps li::before { counter-increment: s; content: counter(s); display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; margin-bottom: 8px; font-weight: 700; color: #fff; background: linear-gradient(135deg, #3d8bff, #8b7cff); }
+@media (prefers-reduced-motion: no-preference) {
+  .ge-typing i { animation: ge-dot 1.2s infinite ease-in-out; } .ge-typing i:nth-child(2) { animation-delay: .15s; } .ge-typing i:nth-child(3) { animation-delay: .3s; }
+  @keyframes ge-dot { 0%, 80%, 100% { opacity: .3; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-4px); } }
 }
