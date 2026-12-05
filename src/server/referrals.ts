@@ -442,7 +442,9 @@ export async function getOrCreateLink(actor: Actor) {
     const el = await clientEligibility(tx, actor.clientId!);
     const [existing] = await tx<{ id: string; token: string; status: string; expires_at: Date | null }[]>`select id, token, status, expires_at from referral_links where client_id = ${actor.clientId}`;
     if (existing) return existing;
-    if (!el.eligible) throw new AppError("Referral links become available after a completed project with positive feedback.");
+    // Every client with portal access gets a link (Growth Partner programme); feedback eligibility no longer gates it.
+    const [c] = await tx<{ portal_access_revoked_at: Date | null }[]>`select portal_access_revoked_at from client_profiles where id = ${actor.clientId}`;
+    if (!c || c.portal_access_revoked_at) throw new AppError("Referral links aren't available for this account.");
     return asSystem(tx, actor, async () => {
       const expires = el.settings.link_expiry_days ? new Date(Date.now() + el.settings.link_expiry_days * 86400_000) : null;
       const [l] = await tx<{ id: string; token: string; status: string; expires_at: Date | null }[]>`
@@ -635,8 +637,8 @@ export async function getLead(actor: Actor, leadId: string) {
 }
 
 const revenueSql = (tx: Tx, clientId: string) => tx`(
-  coalesce((select sum(x.amount) from payments x join projects p on p.id = x.project_id where p.client_id = ${clientId} and x.status = 'confirmed'), 0)
-  - coalesce((select sum(x.amount) from payments x join projects p on p.id = x.project_id where p.client_id = ${clientId} and x.status = 'refunded'), 0))`;
+  coalesce((select sum(x.amount) from payments x join projects p on p.id = x.project_id where p.client_id = ${clientId} and x.status = 'confirmed' and x.method <> 'credits'), 0)
+  - coalesce((select sum(x.amount) from payments x join projects p on p.id = x.project_id where p.client_id = ${clientId} and x.status = 'refunded' and x.method <> 'credits'), 0))`;
 
 const leadFields = z.object({
   business_name: text(200, 2), contact_name: optText(200), email: z.string().trim().optional().transform((v) => v || null).pipe(emailSchema.nullable()),
@@ -794,7 +796,7 @@ export async function recomputeConversion(clientId: string) {
   for (const l of leads) {
     const state = await withDb(SYSTEM, async (tx) => {
       const [r] = await tx<{ net: number; first: Date | null }[]>`select ${revenueSql(tx, clientId)} as net,
-        (select min(coalesce(x.confirmed_at, x.created_at)) from payments x join projects p on p.id = x.project_id where p.client_id = ${clientId} and x.status = 'confirmed') as first`;
+        (select min(coalesce(x.confirmed_at, x.created_at)) from payments x join projects p on p.id = x.project_id where p.client_id = ${clientId} and x.status = 'confirmed' and x.method <> 'credits') as first`;
       const converted = s.conversion_rule === "proposal_accepted" ? !!l.proposal_accepted_at : Number(r.net) > 0;
       const at = s.conversion_rule === "proposal_accepted" ? l.proposal_accepted_at : r.first;
       if (converted && !l.converted_at) {

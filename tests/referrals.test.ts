@@ -98,7 +98,8 @@ describe("1–4. completion → feedback → invitation", () => {
     await complete(m.projectId);
     expect((await RF.submitFeedback(m.client, m.projectId, stars(3))).sentiment).toBe("moderate");
     expect((await wf(m.projectId)).status).toBe("on_hold");
-    await expect(RF.getOrCreateLink(m.client)).rejects.toThrow(/positive feedback/);
+    // Growth Partner programme: every client gets a link; the invitation itself stays held after mixed feedback.
+    expect((await RF.getOrCreateLink(m.client)).token).toMatch(/^[A-Za-z0-9_-]{32,}$/);
 
     const low = await makeClientWithProject(admin, "Sad");
     await complete(low.projectId);

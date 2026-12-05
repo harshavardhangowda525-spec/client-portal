@@ -33,7 +33,7 @@ async function acceptedBaseline(tx: Tx, projectId: string): Promise<Baseline | n
     payment_terms: p.milestones.map((m) => ({ label: m.label, percent: total > 0 ? Math.round((Number(m.amount) / total) * 10000) / 100 : 0, due: m.due ?? "", amount: Number(m.amount) })) };
 }
 
-async function recomputeInvoice(tx: Tx, invoiceId: string) {
+export async function recomputeInvoice(tx: Tx, invoiceId: string) {
   await tx`update invoices i set status = case
              when i.status in ('draft', 'void') then i.status
              when coalesce(p.paid, 0) >= i.amount then 'paid'
@@ -198,11 +198,12 @@ async function paymentConfirmedNotice(tx: Tx, actor: Actor | null, projectId: st
 export async function setPaymentStatus(actor: Actor, paymentId: string, status: "confirmed" | "failed" | "refunded") {
   assertAdmin(actor);
   await withDb(actor, async (tx) => {
-    const [p] = await tx<{ id: string; project_id: string; invoice_id: string | null; status: string; amount: number; source: string; verified_at: Date | null }[]>`
+    const [p] = await tx<{ id: string; project_id: string; invoice_id: string | null; status: string; amount: number; method: string; source: string; verified_at: Date | null }[]>`
       select * from payments where id = ${paymentId}`;
     if (!p) throw notFound("Payment not found.");
     const allowed: Record<string, string[]> = { pending: ["confirmed", "failed"], confirmed: ["refunded"], failed: [], refunded: [] };
     if (!allowed[p.status]?.includes(status)) throw new AppError(`A ${p.status} payment cannot be marked ${status}.`);
+    if (p.method === "credits") throw new AppError("Infinity Credits redemptions can't be refunded as money. Adjust the client's credits instead.");
     if (status === "confirmed" && p.source !== "manual" && !p.verified_at) throw new AppError("Online payments are confirmed only by provider verification.");
     const receipt = status === "confirmed" ? await nextNumber(tx, "RCPT") : null;
     await tx`update payments set status = ${status},
@@ -266,4 +267,5 @@ export async function recordVerifiedOnlinePayment(tx: Tx, args: {
 /** Referral conversion follows verified payments; a failure here never blocks recording a payment. */
 async function referralPaymentHook(paymentId: string) {
   try { await (await import("./referrals")).onPaymentChanged(paymentId); } catch (e) { console.error("[referral payment hook]", e); }
+  try { await (await import("./growth-engine")).onPaymentForCredits(paymentId); } catch (e) { console.error("[credits payment hook]", e); }
 }

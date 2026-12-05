@@ -32,8 +32,8 @@ function where(tx: Tx, f: AnalyticsFilter) {
     ${f.service ? tx`and l.service = ${f.service}` : tx``} ${f.owner ? tx`and l.owner_id = ${f.owner}` : tx``} ${f.stage ? tx`and l.stage = ${f.stage}` : tx``}`;
 }
 
-const net = (tx: Tx) => tx`(coalesce((select sum(x.amount) from payments x join projects p on p.id = x.project_id where p.client_id = l.client_id and x.status = 'confirmed'), 0)
-  - coalesce((select sum(x.amount) from payments x join projects p on p.id = x.project_id where p.client_id = l.client_id and x.status = 'refunded'), 0))`;
+const net = (tx: Tx) => tx`(coalesce((select sum(x.amount) from payments x join projects p on p.id = x.project_id where p.client_id = l.client_id and x.status = 'confirmed' and x.method <> 'credits'), 0)
+  - coalesce((select sum(x.amount) from payments x join projects p on p.id = x.project_id where p.client_id = l.client_id and x.status = 'refunded' and x.method <> 'credits'), 0))`;
 
 export async function referralAnalytics(actor: Actor, f: AnalyticsFilter) {
   assertAdmin(actor);
@@ -78,7 +78,7 @@ export async function referralAnalytics(actor: Actor, f: AnalyticsFilter) {
       select to_char(date_trunc('month', coalesce(x.paid_on::timestamptz, x.created_at) at time zone 'Asia/Kolkata'), 'YYYY-MM') as month,
         sum(case when x.status = 'confirmed' then x.amount else -x.amount end)::float as revenue
       from payments x join projects p on p.id = x.project_id
-      where x.status in ('confirmed', 'refunded') and p.client_id in (
+      where x.status in ('confirmed', 'refunded') and x.method <> 'credits' and p.client_id in (
         select l.client_id from leads l left join referral_attributions a on a.lead_id = l.id where ${where(tx, f)} and l.converted_at is not null and l.client_id is not null)
       group by 1 order by 1`;
     const ttc = await tx<{ bucket: string; n: number }[]>`
