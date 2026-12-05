@@ -35,7 +35,7 @@ export function getSql(): postgres.Sql {
       idle_timeout: 20,
       connect_timeout: 10,
       max_lifetime: 60 * 30,
-      fetch_types: false,
+      // fetch_types stays on: without it Postgres arrays (text[], uuid[]) are neither parsed nor serialized.
       prepare,
       types: {
         // return numerics as JS numbers (amounts are bounded to 14,2)
