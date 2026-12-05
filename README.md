@@ -289,17 +289,38 @@ Migration `010_growth_portal.sql` adds the growth features on top of the existin
 - **Meetings** (`/portal/meetings`): book, reschedule or cancel a 15-minute consultation, project check-in, design walkthrough or support call.
   - It uses the same calendar as discovery calls (**Referrals → Discovery calls → availability**), so only real free slots are offered, and a unique index plus a lock prevent double booking.
   - A video link is added only if a default meeting link is configured.
-- **Refer & earn:** reward campaigns, plus a reward status for each referral. A client can also submit a testimonial with consent to publish the exact text.
+- **Growth Partner** (`/portal/referrals`): see **Infinity Growth Engine** below. A client can also submit a testimonial with consent to publish the exact text.
 - **Account → Notify me by:** turn optional emails on or off. WhatsApp needs explicit consent, a phone number and the WhatsApp Cloud API variables. Until those are configured, nothing is sent and the page says so.
 
 **Admin side**
 - **Revenue & growth** (`/admin/growth`): 11 key numbers, with each definition on the page, and revenue from upgrades and referrals by month (confirmed payments net of refunds). Also the sales pipeline (New lead → Contacted → Interested → Demo scheduled → Proposal sent → Won / Lost), rewards waiting for approval, and failed jobs.
 - **Services & upgrades** (`/admin/services`): edit the catalogue (price text, benefits, recommendation keywords, visibility) and update request statuses, which notifies the client.
-- **Referrals → Rewards:** create campaigns. A reward becomes *eligible* only when a referred lead converts (first confirmed payment) while a campaign is active.
-  - Admins approve or reject it, then mark it issued with a note.
-  - A refund reverses rewards that weren't issued yet. Admins are alerted if a reward had already been issued.
-  - Possible duplicates are flagged.
+- **Referral rewards** are replaced by Infinity Credits (see below). The old reward pages stay readable for history.
 - **Showcase** (`/admin/showcase`, public at `/showcase`): case studies with before and after images and approved results. They can only be published once the client's permission is recorded. Testimonials are published only after admin review, and clients can withdraw them.
+
+## Infinity Growth Engine (credits, offers, phone notifications)
+
+Migrations `011` and `012_growth_engine.sql` add this. Existing payments, invoices and referral history are not changed.
+
+**Infinity Credits — never cash.** 1 credit = ₹1 off Infinity services (optimisation, maintenance, SEO, new features…).
+- **Earning:** when a referred client's payment is confirmed *and verified*, the referrer earns their tier % of it: Silver 5%, Gold 7% (3+ clients referred), Platinum 10% (10+). At most 5,000 credits per referred client. Credit payments, unverified payments and flagged leads (self-referral, already a client, duplicate, suspicious) never earn.
+- **Lifecycle:** credits wait 14 days (the refund window), then become available, and expire 12 months later. A refund in the window cancels them; a later refund reverses unspent credits and alerts admins about any already spent. Ledger rows are never deleted.
+- **Spending:** the client requests credits in **Infinity Credits** (`/portal/wallet`). An admin applies them to one of that client's issued invoices in the **Command Centre**. Credits cover at most 50% of a bill; the rest goes back to the client. Applied credits appear as a payment with method "Infinity Credits" and are excluded from revenue, conversion and earning.
+- All numbers above are editable in **Admin → Offers & credits setup**.
+
+**Offers first.** At login a client lands on **Offers** (`/portal/offers`) while they have live offers (they can turn this off). Admins create time-limited campaigns with a unique code, choose the reminder days, and channels (in portal, phone, email). Limits: 2 offer messages per client per week; opted-out clients get none; an optional "approve each day's messages first" switch. Coupons never stack (one per invoice) and are applied only to draft invoices.
+
+**Prospects.** The referral landing page (`/r/<token>`) shows the referrer's first name only if that client allowed it (never contact details), a personal welcome offer (default 10% off, max ₹10,000, valid 10 days) created when they enquire, and a public AI consultant. The consultant suggests only catalogue services, stores nothing the visitor types, works only on an active link, and is limited to 20 questions per visitor per day.
+
+**Admin.** **Growth engine** (`/admin/growth-engine`): key numbers, the 8-stage referral pipeline, revenue vs credits by month, credit requests to apply, top partners, flagged activity and manual credit adjustments (always audited). **Offers & credits setup** (`/admin/growth-engine/campaigns`): campaigns, coupons, tiers and follow-up timing.
+
+**Daily job.** The existing maintenance cron also approves due credits, expires old ones, recalculates tiers, sends campaign reminders and follow-ups.
+
+**Phone notifications (Web Push).** Every portal notice can also arrive on the phone, even when the portal is closed.
+- Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (and optionally `VAPID_SUBJECT`) — generate them with `npx web-push generate-vapid-keys`. Without them the page says phone notifications are not set up yet, and nothing is sent.
+- **Android / desktop:** tap **Turn on notifications** in Offers or the Command Centre and allow.
+- **iPhone / iPad (iOS 16.4+):** open the portal in Safari → Share → **Add to Home Screen**, open it from the home-screen icon, then turn notifications on. The page shows these steps.
+- A notification counts as sent only when the push service accepts it; expired devices are removed automatically.
 
 ## View as client
 
@@ -392,7 +413,8 @@ Before using the portal with a real client:
 - [ ] **Email (SMTP):** `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`. Any SMTP provider works (Google Workspace, Zoho, Brevo, Postmark, SES…). Set up SPF and DKIM for the sending domain.
 - [ ] **WhatsApp Cloud API:** `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_TEMPLATE_NAME`. You need a Meta Business account and an approved template with one body variable. Without it, use the manual **Open in WhatsApp** button.
 - [ ] **Maintenance check:** set `CRON_SECRET` (`openssl rand -hex 32`) in Vercel. `vercel.json` schedules the daily call. Check **Admin → Maintenance**: "Last check" should update daily.
+- [ ] **Phone notifications:** `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (`npx web-push generate-vapid-keys`). Then turn notifications on from your own phone and use **Send a test**.
 - [ ] **Payment details:** **Settings → Maintenance & payments** → UPI ID and bank details. Migration 010 pre-fills `9980801231@ybl` if none was saved. Scan the QR preview with your phone to check the payee name, but don't pay.
 - [ ] **Razorpay:** `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`. Test with test-mode keys first. For the webhook, set `RAZORPAY_WEBHOOK_SECRET` and point a Razorpay webhook (events `payment.captured`, `order.paid`) at `https://<your-domain>/api/razorpay/webhook`.
 
-**Keep secret.** Never commit these values or expose them to the browser: `DATABASE_URL`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `SMTP_PASSWORD`, `WHATSAPP_TOKEN`, `ADMIN_SETUP_TOKEN`, `CRON_SECRET`, `GROQ_API_KEY`. All of them are read only on the server.
+**Keep secret.** Never commit these values or expose them to the browser: `DATABASE_URL`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `SMTP_PASSWORD`, `WHATSAPP_TOKEN`, `ADMIN_SETUP_TOKEN`, `CRON_SECRET`, `GROQ_API_KEY`, `VAPID_PRIVATE_KEY`. All of them are read only on the server.

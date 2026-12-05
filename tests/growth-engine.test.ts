@@ -197,3 +197,34 @@ describe("Web push", () => {
     expect((await GE.pushStatus(c.client)).devices).toBe(0);
   });
 });
+
+describe("Public landing and consultant", () => {
+  it("shows the referrer's first name only when they allow it, and never contact details", async () => {
+    const ref = await makeClientWithProject(admin, "Landing");
+    const link = await RF.getOrCreateLink(ref.client);
+    await rawSystem((tx) => tx`update client_profiles set show_name_to_referrals = false where id = ${ref.clientId}`);
+    expect((await PUB.landing(link.token))!.referrer).toBeNull();
+    await rawSystem((tx) => tx`update client_profiles set show_name_to_referrals = true where id = ${ref.clientId}`);
+    const page = (await PUB.landing(link.token))!;
+    expect(page.referrer?.name).toBeTruthy();
+    expect(page.referrer?.name).not.toContain(" ");
+    const json = JSON.stringify(page);
+    expect(json).not.toContain(ref.email);
+    expect(json).not.toContain("9876543210");
+    expect(json).not.toContain("Landing Owner");
+  });
+
+  it("the consultant answers only on an active link, recommends catalogue services, and is rate-limited", async () => {
+    const { publicConsult } = await import("@/server/consultant");
+    const ref = await makeClientWithProject(admin, "Consult");
+    const link = await RF.getOrCreateLink(ref.client);
+    const ip = `198.51.100.${Math.floor(Math.random() * 250)}`;
+    const msg = { messages: [{ role: "user", content: "I need a website for my clinic with online booking" }] };
+    const out = await publicConsult(link.token, msg, ip);
+    expect(out.reply.length).toBeGreaterThan(10);
+    for (const s of out.services) expect(Object.keys(s).sort()).toEqual(["name", "price_label", "slug", "summary"]);
+    await expect(publicConsult("x".repeat(40), msg, ip)).rejects.toThrow();
+    for (let i = 1; i < 20; i++) await publicConsult(link.token, msg, ip);
+    await expect(publicConsult(link.token, msg, ip)).rejects.toThrow(/limit/);
+  });
+});
