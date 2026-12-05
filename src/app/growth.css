@@ -98,8 +98,8 @@ html[data-theme="light"] .btn.ge-btn-p { background: linear-gradient(135deg, #25
 
 /* Stats */
 .ge-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 12px; }
-.ge-stat { padding: 16px 18px; }
-.ge-stat .v { font-family: var(--ge-head); font-size: 28px; font-weight: 700; line-height: 1.1; }
+.ge-stat { padding: 16px 18px; min-width: 0; }
+.ge-stat .v { font-family: var(--ge-head); font-size: clamp(20px, 2.2vw, 28px); overflow-wrap: anywhere; font-weight: 700; line-height: 1.1; }
 .ge-stat .l { font-size: 12px; color: var(--text-3); }
 
 /* Tier ladder */
@@ -205,3 +205,13 @@ html[data-theme="light"] .btn.ge-btn-p { background: linear-gradient(135deg, #25
   .ge-typing i { animation: ge-dot 1.2s infinite ease-in-out; } .ge-typing i:nth-child(2) { animation-delay: .15s; } .ge-typing i:nth-child(3) { animation-delay: .3s; }
   @keyframes ge-dot { 0%, 80%, 100% { opacity: .3; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-4px); } }
 }
+.ge-funnel { display: grid; grid-template-columns: minmax(110px, 140px) 1fr 44px; gap: 10px; align-items: center; }
+.ge-funnel .bar { height: 10px; border-radius: 99px; background: var(--ge-track); overflow: hidden; }
+.ge-funnel .bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #3987e5, #8b7cff); transition: width 1.2s cubic-bezier(.22,1,.36,1); }
+html[data-theme="light"] .ge-funnel .bar i { background: linear-gradient(90deg, #2a78d6, #6d5df5); }
+.ge-funnel strong { text-align: right; }
+.ge-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); gap: 6px; }
+.ge-day { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px; min-height: 52px; border-radius: 12px; border: 1px solid var(--ge-bd); background: var(--ge-sf2); color: var(--text-2); font: inherit; cursor: pointer; }
+.ge-day span { font-size: 10px; color: var(--text-3); }
+.ge-day.on { border-color: rgba(139,124,255,.7); background: linear-gradient(135deg, rgba(61,139,255,.22), rgba(139,124,255,.22)); color: var(--text); }
+.ge-day:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }

@@ -1002,8 +1002,25 @@ export async function commandCentre(actor: Actor) {
     const recent = await tx<{ id: string; business_name: string; kind: string; status: string; amount: number; note: string | null; created_at: Date }[]>`
       select e.id, c.business_name, e.kind, e.status, e.amount, e.note, e.created_at from credit_ledger e join client_profiles c on c.id = e.client_id
       where e.kind <> 'redeem' or e.status = 'redeemed' order by e.created_at desc limit 15`;
-    return { settings: s, kpis: k, tiers, pipeline, redemptions, invoices, suspicious, reversed, top, recent, pushConfigured: pushConfigured() };
+    const months = await tx<{ month: string; revenue: number; earned: number; redeemed: number }[]>`
+      with m as (select d::date as start, (d + interval '1 month')::date as stop from generate_series(date_trunc('month', now() at time zone 'Asia/Kolkata') - interval '5 months', date_trunc('month', now() at time zone 'Asia/Kolkata'), interval '1 month') d)
+      select to_char(m.start, 'YYYY-MM') as month,
+        coalesce((select sum(case when x.status = 'confirmed' then x.amount else -x.amount end) from payments x join projects p on p.id = x.project_id
+          where x.status in ('confirmed', 'refunded') and x.method <> 'credits' and coalesce(x.paid_on, x.created_at::date) >= m.start and coalesce(x.paid_on, x.created_at::date) < m.stop
+          and exists (select 1 from leads l join referral_attributions a on a.lead_id = l.id where l.client_id = p.client_id)), 0)::float as revenue,
+        coalesce((select sum(amount) from credit_ledger where kind = 'earn' and status <> 'reversed' and created_at >= m.start and created_at < m.stop), 0)::int as earned,
+        coalesce((select -sum(amount) from credit_ledger where kind = 'redeem' and status = 'redeemed' and created_at >= m.start and created_at < m.stop), 0)::int as redeemed
+      from m order by m.start`;
+    return { settings: s, kpis: k, tiers, pipeline, months, redemptions, invoices, suspicious, reversed, top, recent, pushConfigured: pushConfigured() };
   });
+}
+
+/** Draft invoices an offer code can still be applied to. */
+export async function draftInvoices(actor: Actor) {
+  assertAdmin(actor);
+  return withDb(actor, (tx) => tx<{ id: string; number: string; title: string; amount: number; business_name: string }[]>`
+    select i.id, i.number, i.title, i.amount::float, c.business_name from invoices i join projects p on p.id = i.project_id join client_profiles c on c.id = p.client_id
+    where i.status = 'draft' and not exists (select 1 from coupon_redemptions r where r.invoice_id = i.id) order by i.created_at desc limit 100`);
 }
 
 /** Client list for admin forms (single-client coupons, adjustments). */
