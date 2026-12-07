@@ -80,8 +80,10 @@ test("referral engine: completion → feedback → link → enquiry → booking 
   await client.getByRole("link", { name: "Refer a business" }).click();
 
   // 5. Client creates and shares the link.
-  await expect(client.getByRole("heading", { name: "My Referrals" })).toBeVisible();
-  await client.getByRole("button", { name: "Create my link" }).click();
+  // Growth Partner page: every client gets a link automatically (older accounts may still see the button).
+  await expect(client.getByRole("heading", { name: /Grow with us/ })).toBeVisible();
+  const create = client.getByRole("button", { name: "Create my link" });
+  if (await create.isVisible()) await create.click();
   const linkEl = client.locator("code").filter({ hasText: "/r/" });
   await expect(linkEl).toBeVisible();
   const link = (await linkEl.textContent())!.trim();
@@ -140,7 +142,7 @@ test("referral engine: completion → feedback → link → enquiry → booking 
   // 13. The referrer sees privacy-safe progress.
   await client.goto("/portal/referrals");
   await expect(client.getByText("Enquiry via your link")).toBeVisible();
-  await expect(client.getByText("Under review").first()).toBeVisible();
+  await expect(client.getByRole("img", { name: /Step \d of 8/ }).first()).toBeVisible(); // pipeline progress only
   await expect(client.getByText(`imran-${stamp}@example.test`)).toHaveCount(0);
 
   // 14. Dashboard counts it.
