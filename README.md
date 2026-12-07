@@ -41,6 +41,9 @@ Go to **Admin → Proposals** to create proposals for websites and mobile apps, 
   - 17 AI services, offered in both website and app proposals (from ₹2,999 for AI appointment & inquiry automation), plus an "AI usage (model API credits)" external cost
   - external costs, which stay "To be confirmed" until you enter a real quote
   - maintenance plans, discount rules (percentage or fixed, optional maximum) and payment milestone templates
+- **New with AI** (`/admin/proposals/ai`, or **Draft proposal with AI** on a lead): pick a lead or client, type or record your call notes (up to 3 minutes; the audio isn't kept), and get a normal draft that opens at the Review step.
+  - The AI only picks items by id from your catalogue. Prices come from Pricing configuration; a service without a fixed price, or anything not in the catalogue, is left unpriced and listed under "things need you".
+  - It never adds a discount and never sends. Without `GROQ_API_KEY` you get your default draft with the notes copied in.
 - **8-step wizard**:
   1. Client and project
   2. Website pricing

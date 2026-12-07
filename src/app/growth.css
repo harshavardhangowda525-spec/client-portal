@@ -215,3 +215,5 @@ html[data-theme="light"] .ge-funnel .bar i { background: linear-gradient(90deg, 
 .ge-day span { font-size: 10px; color: var(--text-3); }
 .ge-day.on { border-color: rgba(139,124,255,.7); background: linear-gradient(135deg, rgba(61,139,255,.22), rgba(139,124,255,.22)); color: var(--text); }
 .ge-day:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.ai-draft-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 900px) { .ai-draft-grid { grid-template-columns: minmax(0, 1fr); } }

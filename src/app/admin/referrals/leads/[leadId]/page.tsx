@@ -36,6 +36,7 @@ export default async function LeadPage({ params }: { params: Promise<{ leadId: s
         <div className="row" style={{ flexWrap: "wrap" }}><Badge tone={stageTone(l.stage)}>{STAGES[l.stage]}</Badge>
           {l.flags.map((f) => <Badge key={f} tone="amber" plain>{f.replace(/_/g, " ")}</Badge>)}
           <span className="small muted">{l.source === "client_referral" ? "Client referral" : l.source} · created {fmtDateTime(l.created_at)}</span></div>
+        <Link className="btn btn-primary btn-sm" href={`/admin/proposals/ai?lead=${l.id}`} style={{ marginTop: 10, alignSelf: "flex-start" }}>Draft proposal with AI</Link>
       </div>
       <ol className="row" style={{ listStyle: "none", padding: 0, margin: 0, gap: 6, flexWrap: "wrap" }} aria-label="Progress">
         {steps.map(([s, at]) => <li key={s}><Badge tone={at ? "green" : ""} plain={!at}>{at ? "✓ " : ""}{s}</Badge></li>)}

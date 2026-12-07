@@ -256,3 +256,8 @@ from referral_rewards r where r.status in ('eligible', 'approved') and r.reward_
 update referral_campaigns set is_active = false where is_active;
 
 select set_config('app.role', '', false);
+
+-- AI proposal drafts are logged like other AI calls.
+alter table resolve_ai_logs drop constraint resolve_ai_logs_operation_check;
+alter table resolve_ai_logs add constraint resolve_ai_logs_operation_check check (operation in
+  ('clarify', 'transcribe', 'briefing', 'gap_check', 'daily_summary', 'feedback_summary', 'lead_qualify', 'follow_up_draft', 'referral_insights', 'advisor', 'proposal_draft'));
