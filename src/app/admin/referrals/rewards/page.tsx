@@ -3,7 +3,7 @@ import { requireAdmin } from "@/lib/session";
 import { listCampaigns, listRewards, REWARD_STATUS, REWARD_TYPES } from "@/server/rewards";
 import { Badge, Empty, Panel } from "@/components/ui";
 import { fmtDate } from "@/lib/format";
-import { CampaignEditor, RewardDecision } from "./editors";
+import { RewardDecision } from "./editors";
 
 export const metadata = { title: "Referral rewards" };
 
@@ -12,8 +12,11 @@ export default async function RewardsPage() {
   const [campaigns, rewards] = await Promise.all([listCampaigns(actor), listRewards(actor)]);
   return (
     <div className="stack" style={{ gap: 18 }}>
-      <Panel title="Rewards" sub="A reward becomes eligible only when a referred lead converts (first confirmed payment). Nothing is issued until you approve it and record the fulfilment.">
-        {rewards.length === 0 ? <Empty icon="gift" title="No rewards yet">They appear here when a referral converts while a campaign is active.</Empty> : (
+      <div className="glass panel small" role="status" style={{ borderColor: "rgba(61,139,255,.45)" }}>
+        Referral rewards are now <strong>Infinity Credits</strong> (service credits, never cash). New referrals earn credits automatically after a verified payment. Set tiers and limits in <Link href="/admin/growth-engine/campaigns">Offers &amp; credits setup</Link> and approve spending in the <Link href="/admin/growth-engine">Growth engine</Link>. This page keeps older rewards as history.
+      </div>
+      <Panel title="Earlier rewards" sub="Rewards created before Infinity Credits. You can still decide any that were waiting.">
+        {rewards.length === 0 ? <Empty icon="gift" title="No earlier rewards">Nothing to settle from the old reward scheme.</Empty> : (
           <div className="table-wrap"><table className="table table-cards">
             <thead><tr><th>Referrer</th><th>Referred business</th><th>Reward</th><th>Since</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>{rewards.map((w) => (
@@ -30,14 +33,13 @@ export default async function RewardsPage() {
           </table></div>
         )}
       </Panel>
-      <Panel title="Campaigns" sub="The newest active campaign whose dates include the conversion day decides the reward. Turn a campaign off to stop new rewards." actions={<CampaignEditor />}>
-        {campaigns.length === 0 ? <Empty icon="gift" title="No campaigns">Create one to offer referral rewards. Clients only see a reward while a campaign is active.</Empty> : (
+      <Panel title="Earlier reward campaigns" sub="Retired. They no longer create rewards.">
+        {campaigns.length === 0 ? <Empty icon="gift" title="No earlier campaigns">Referral offers now live in Offers &amp; credits setup.</Empty> : (
           <div className="list">{campaigns.map((c) => (
             <div key={c.id} className="list-item">
               <div className="grow"><div style={{ fontWeight: 500 }}>{c.name}</div>
                 <div className="small faint">{c.reward_text} · {REWARD_TYPES[c.reward_type]} · {fmtDate(c.starts_on)} – {c.ends_on ? fmtDate(c.ends_on) : "no end date"} · {c.rewards} rewards</div></div>
-              <Badge tone={c.is_active ? "green" : ""} plain>{c.is_active ? "Active" : "Off"}</Badge>
-              <CampaignEditor campaign={c} />
+              <Badge plain>Retired</Badge>
             </div>
           ))}</div>
         )}

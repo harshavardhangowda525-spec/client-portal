@@ -27,27 +27,14 @@ export async function activeCampaign(actor?: Actor) {
   return actor ? withDb(actor, (tx) => activeCampaignTx(tx)) : withDb(SYSTEM, (tx) => activeCampaignTx(tx));
 }
 
-/** Called by the referral engine when a referred lead converts. Idempotent (one reward per lead). */
-export async function onReferralConverted(leadId: string) {
-  const r = await withDb(SYSTEM, async (tx) => {
-    const [a] = await tx<{ referrer_client_id: string; converted_at: Date | null; business_name: string }[]>`
-      select a.referrer_client_id, l.converted_at, l.business_name from referral_attributions a join leads l on l.id = a.lead_id where a.lead_id = ${leadId}`;
-    if (!a) return null;
-    const day = a.converted_at ? istToday(new Date(a.converted_at)) : istToday();
-    const c = await activeCampaignTx(tx, day);
-    if (!c) return null;
-    const [row] = await tx<{ id: string }[]>`
-      insert into referral_rewards (lead_id, campaign_id, client_id, reward_text, reward_value)
-      values (${leadId}, ${c.id}, ${a.referrer_client_id}, ${c.reward_text}, ${c.reward_value})
-      on conflict (lead_id) do update set status = 'eligible', decided_by = null, decided_at = null, decision_note = null
-        where referral_rewards.status = 'reversed'
-      returning id`;
-    if (!row) return null;
-    await notifyAdmins(tx, null, { type: "reward_eligible", title: `Referral reward to approve: ${c.reward_text}`, body: `Referred business: ${a.business_name}`, link: "/admin/growth#rewards" });
-    await notifyClientUsers(tx, null, a.referrer_client_id, { type: "reward_eligible", title: `Your referral qualifies for a reward: ${c.reward_text}. Our team will confirm it shortly.`, link: "/portal/referrals" });
-    return row.id;
-  });
-  return r;
+/**
+ * Called by the referral engine when a referred lead converts. Old-style rewards are retired: Infinity Credits
+ * (growth-engine.ts) now reward referrals, so no new reward is ever created here, even if an old campaign row is
+ * still marked active. Existing rewards stay visible as history and can still be decided or reversed.
+ */
+export async function onReferralConverted(leadId: string): Promise<string | null> {
+  void leadId;
+  return null;
 }
 
 /** Refunds/reversals undo the conversion: a reward that wasn't issued yet is reversed; an issued one is flagged to admins. */
@@ -58,7 +45,7 @@ export async function onConversionReversed(leadId: string) {
     if (w.status === "eligible" || w.status === "approved") {
       await tx`update referral_rewards set status = 'reversed', decision_note = 'Referred client''s payment was refunded or reversed' where id = ${w.id}`;
     } else if (w.status === "issued") {
-      await notifyAdmins(tx, null, { type: "reward_review", title: `A referral reward (${w.reward_text}) was already issued, but the referred client's payment was reversed. Please review.`, link: "/admin/growth#rewards" });
+      await notifyAdmins(tx, null, { type: "reward_review", title: `A referral reward (${w.reward_text}) was already issued, but the referred client's payment was reversed. Please review.`, link: "/admin/referrals/rewards" });
     }
   });
 }
@@ -88,6 +75,7 @@ const campaignSchema = z.object({
 export async function saveCampaign(actor: Actor, id: string | null, input: unknown) {
   assertAdmin(actor);
   const d = parse(campaignSchema, input);
+  if (d.is_active) throw new AppError("Reward campaigns are replaced by Infinity Credits. Set referral credit tiers in Offers & credits setup.");
   return withDb(actor, async (tx) => {
     if (id) {
       const r = await tx`update referral_campaigns set ${tx(d as never)} where id = ${id}`;
