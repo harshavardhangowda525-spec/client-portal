@@ -99,7 +99,7 @@ test("growth portal: dashboard → UPI scanner → review studio → services �
   await expect(client.locator("iframe.frame")).toHaveAttribute("data-device", "mobile");
   await client.getByRole("button", { name: "Approve this version" }).click();
   await client.getByRole("button", { name: "Confirm approval" }).click();
-  await expect(client.getByText(/You approved this version/)).toBeVisible();
+  await expect(client).toHaveURL(new RegExp(`/portal/${projectId}$`)); // approval returns to the dashboard
 
   // 4. Services: personalised suggestion + upgrade request.
   await client.goto("/portal/services");

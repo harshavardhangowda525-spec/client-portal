@@ -5,7 +5,7 @@ type Note = { type: string; title: string; body?: string | null; link?: string |
 async function insertFor(tx: Tx, userIds: string[], n: Note) {
   if (userIds.length === 0) return;
   const rows = userIds.map((user_id) => ({
-    user_id, project_id: n.projectId ?? null, type: n.type, title: n.title, body: n.body ?? null, link: n.link ?? null,
+    user_id, project_id: n.projectId ?? null, type: n.type, title: n.title, body: n.body ?? null, link: n.link ?? null, push_state: "pending",
   }));
   await tx`insert into notifications ${tx(rows)}`;
 }

@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { requireAdmin } from "@/lib/session";
 import { growthDashboard, DEFINITIONS } from "@/server/growth";
-import { listRewards } from "@/server/rewards";
 import { Badge, Empty, Money, PageHead, Panel } from "@/components/ui";
 import { Columns } from "@/components/referrals/charts";
 import { Icon } from "@/components/icons";
@@ -17,7 +16,7 @@ const SOURCE: Record<string, [string, "violet" | "blue" | "green" | ""]> = {
 export default async function GrowthPage({ searchParams }: { searchParams: Promise<{ d?: string }> }) {
   const actor = await requireAdmin();
   const d = Number((await searchParams).d) || 90;
-  const [g, rewards] = await Promise.all([growthDashboard(actor, d), listRewards(actor, "eligible")]);
+  const g = await growthDashboard(actor, d);
   const k = g.kpis;
   const tiles: [string, React.ReactNode, string, string?][] = [
     ["Active clients", k.activeClients, "activeClients"],
@@ -52,13 +51,9 @@ export default async function GrowthPage({ searchParams }: { searchParams: Promi
           <Columns title="Growth revenue by month" money series={["Upgrades", "Referrals"]} data={g.months.map((m) => ({ label: m.month.slice(5) + "/" + m.month.slice(2, 4), values: [m.upgrades, m.referrals] }))} />
         </Panel>
         <div className="stack">
-          <Panel id="rewards" title="Rewards to approve" actions={<Link href="/admin/referrals/rewards" className="btn btn-sm btn-ghost">All rewards</Link>}>
-            {rewards.length === 0 ? <p className="small muted" style={{ margin: 0 }}>Nothing waiting.</p> : (
-              <div className="list">{rewards.slice(0, 5).map((w) => (
-                <Link key={w.id} href="/admin/referrals/rewards" className="list-item"><div className="grow"><div className="small" style={{ fontWeight: 500 }}>{w.reward_text} · {w.referrer}</div>
-                  <div className="tiny faint">Referred {w.referred}</div></div>{w.duplicate ? <Badge tone="red" plain>Check duplicate</Badge> : <Badge tone="amber" plain>Review</Badge>}</Link>
-              ))}</div>
-            )}
+          <Panel id="rewards" title="Infinity Credits" sub="Referral rewards are now service credits">
+            <p className="small muted" style={{ marginTop: 0 }}>Credits earn automatically from verified payments and are approved after the refund window. Redemptions wait for you in the Growth engine.</p>
+            <Link href="/admin/growth-engine#redemptions" className="btn btn-sm">Open the Growth engine</Link>
           </Panel>
           <Panel title="Automation health" sub="Last 7 days" actions={<Link href="/admin/referrals/automation" className="btn btn-sm btn-ghost">Log</Link>}>
             <dl className="kv">

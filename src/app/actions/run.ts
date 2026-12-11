@@ -1,5 +1,6 @@
 import "server-only";
 import { unstable_rethrow } from "next/navigation";
+import { after } from "next/server";
 import { AppError } from "@/lib/errors";
 import { getActor } from "@/lib/session";
 import type { Actor } from "@/lib/db";
@@ -16,6 +17,8 @@ export async function run(role: "admin" | "client" | "any", fn: (actor: Actor) =
     if (actor.viewAs) return { ok: false, error: "You're viewing the portal as the client (read-only). Exit client view to make changes.", at: Date.now() };
     if (role !== "any" && actor.role !== role) return { ok: false, error: "You do not have permission to do that." };
     const r = await fn(actor);
+    // Anything this action notified goes out as web push after the response is sent.
+    after(async () => { try { await (await import("@/server/growth-engine")).flushPush(); } catch (e) { console.error("[push]", e); } });
     // Fresh data is fetched by the calling form via router.refresh(), which preserves client state.
     if (typeof r === "string") return { ok: true, message: r, at: Date.now() };
     return { ok: true, message: r?.message, data: r?.data, at: Date.now() };

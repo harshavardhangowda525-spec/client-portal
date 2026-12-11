@@ -171,3 +171,15 @@ export async function insightsAction(filter: AnalyticsFilter) {
     return { data: r as unknown as Record<string, unknown> };
   });
 }
+
+// ---- public AI consultant on referral pages (stateless) ----
+export async function publicConsultAction(token: string, messages: { role: "user" | "assistant"; content: string }[]) {
+  try {
+    const { publicConsult } = await import("@/server/consultant");
+    return { ok: true as const, ...(await publicConsult(token, { messages }, await ip())) };
+  } catch (e) {
+    if (e instanceof AppError) return { ok: false as const, error: e.message };
+    console.error("[public consult]", e);
+    return { ok: false as const, error: "The consultant is unavailable right now. Please send us your enquiry below." };
+  }
+}

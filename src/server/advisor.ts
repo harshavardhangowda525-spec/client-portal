@@ -76,7 +76,7 @@ export function guardReply(reply: string, services: Service[]) {
   return { ok: true } as const;
 }
 
-async function aiAnswer(history: { role: "user" | "assistant"; content: string }[], category: string | null, services: Service[]) {
+export async function aiAnswer(history: { role: "user" | "assistant"; content: string }[], category: string | null, services: Service[]) {
   const catalogue = services.map((s) => `- ${s.slug}: ${s.name}. ${s.summary} Benefits: ${s.benefits.join("; ")}. Price: ${s.price_label ?? "quote on request"}.`).join("\n");
   const r = await chatJson<{ reply?: string; services?: string[] }>([
     { role: "system", content: `You are the service advisor inside the client portal of Infinity Web & Apps (websites, mobile apps, digital growth).

@@ -2,10 +2,15 @@ import { headers } from "next/headers";
 import { landing, ENQUIRY_SERVICES } from "@/server/referral-public";
 import { EnquiryForm } from "@/components/referrals/public-forms";
 import { Toaster } from "@/components/forms";
+import { Aurora } from "@/components/growth/motion";
+import { Consultant } from "@/components/growth/consultant";
 import { company } from "@/lib/config";
+import { Icon } from "@/components/icons";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Infinity Web & Apps — a recommendation for your business" };
+export const metadata = { title: "Infinity Web & Apps — a recommendation for your business", robots: { index: false, follow: false } };
+
+const CAT: Record<string, string> = { websites: "Websites", apps: "Apps", software: "Software", ai_automation: "AI & automation", care: "Care" };
 
 export default async function ReferralLanding({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
@@ -19,42 +24,71 @@ export default async function ReferralLanding({ params }: { params: Promise<{ to
       </div></div>
     );
   }
+  const w = page.welcome;
   return (
-    <main style={{ maxWidth: 1040, margin: "0 auto", padding: "28px 16px 64px" }} className="stack">
+    <main className="ge-landing">
       <Toaster />
-      <div className="brand" style={{ justifyContent: "flex-start" }}><span className="brand-mark" aria-hidden="true">∞</span>
-        <span><span className="brand-name">{page.company}</span><br /><span className="brand-sub">Websites · Apps · AI automation</span></span></div>
-      <section className="glass hero" style={{ padding: "34px 30px" }}>
-        <div style={{ position: "relative", zIndex: 1 }} className="stack-sm">
-          <span className="eyebrow">Recommended by one of our clients</span>
-          <h1 style={{ fontSize: "clamp(1.7rem, 4vw, 2.5rem)", margin: 0 }}>{page.headline}</h1>
-          <p className="muted" style={{ maxWidth: 640, margin: 0 }}>{page.intro}</p>
-          <div><a href="#enquiry" className="btn btn-primary btn-lg">Request a free consultation</a></div>
-        </div>
-      </section>
-      <div className="grid grid-2" style={{ alignItems: "start" }}>
-        <section className="glass panel"><h2 style={{ fontSize: "1.05rem" }}>What we build</h2>
-          <ul style={{ paddingLeft: 18, lineHeight: 1.9, margin: 0 }}>{page.services.map((s) => <li key={s}>{s}</li>)}</ul></section>
-        <section className="glass panel"><h2 style={{ fontSize: "1.05rem" }}>Problems we solve</h2>
-          <ul style={{ paddingLeft: 18, lineHeight: 1.9, margin: 0 }}>{page.problems.map((s) => <li key={s}>{s}</li>)}</ul></section>
-      </div>
-      {page.testimonials.length > 0 && (
-        <section className="stack-sm"><h2 style={{ fontSize: "1.05rem" }}>What our clients say</h2>
-          <div className="grid grid-3">{page.testimonials.map((t, i) => (
-            <figure key={i} className="glass panel" style={{ margin: 0 }}>
-              <div aria-label={`${t.rating} out of 5 stars`} style={{ color: "var(--amber)" }}>{"★".repeat(t.rating)}<span className="faint">{"★".repeat(5 - t.rating)}</span></div>
-              <blockquote style={{ margin: "8px 0" }} className="small">“{t.quote}”</blockquote>
-              <figcaption className="tiny faint">{t.name}</figcaption>
-            </figure>
-          ))}</div>
+      <div className="ge">
+        <Aurora />
+        <div className="brand ge-in" style={{ justifyContent: "flex-start" }}><span className="brand-mark" aria-hidden="true">∞</span>
+          <span><span className="brand-name">{page.company}</span><br /><span className="brand-sub">Websites · Apps · AI automation</span></span></div>
+
+        <section className="ge-glass ge-ring spin ge-hero ge-in i1">
+          <span className="ge-chip"><span className="dot" aria-hidden="true">★</span>{page.referrer ? `Recommended by ${page.referrer.name}, ${page.referrer.business}` : "Recommended by one of our clients"}</span>
+          <h1 className="ge-title">{page.headline}<br /><span className="ge-grad">Built to grow with you.</span></h1>
+          <p className="muted" style={{ maxWidth: 680, margin: 0, fontSize: 16 }}>{page.intro}</p>
+          {w && <div className="ge-welcome"><Icon name="gift" aria-hidden="true" /><span><strong>Welcome offer: {w.percent}% off your first project</strong> (up to ₹{w.max_discount.toLocaleString("en-IN")}). Your personal code arrives when you send an enquiry and is valid for {w.days} days.</span></div>}
+          <div className="row" style={{ flexWrap: "wrap", gap: 10 }}>
+            <a href="#enquiry" className="btn ge-btn-p">Request a free consultation</a>
+            <a href="#consultant" className="btn">Ask our AI consultant</a>
+          </div>
         </section>
-      )}
-      <section id="enquiry" className="glass panel">
-        <h2 style={{ fontSize: "1.15rem" }}>Tell us about your business</h2>
-        <p className="small muted" style={{ marginTop: 0 }}>We&apos;ll reply within one working day. You can also book a free discovery call right after sending this.</p>
-        <EnquiryForm token={token} services={ENQUIRY_SERVICES} />
-      </section>
-      <p className="tiny faint" style={{ textAlign: "center" }}>{page.company}. We only use your details to respond to your enquiry.</p>
+
+        <ol className="ge-steps ge-in i2" aria-label="How it works" style={{ padding: 0, margin: 0 }}>
+          <li><strong>Tell us what you need</strong><div className="small muted">A two-minute enquiry, or chat with the consultant first.</div></li>
+          <li><strong>Free discovery call</strong><div className="small muted">Pick a time that suits you right after sending.</div></li>
+          <li><strong>Clear proposal</strong><div className="small muted">Scope, price and timeline in writing before any work starts.</div></li>
+          <li><strong>We build, you grow</strong><div className="small muted">Follow every step in your own client portal.</div></li>
+        </ol>
+
+        <div className="ge-grid-2">
+          <section id="consultant" className="ge-glass ge-card ge-in i3" aria-labelledby="ai-h">
+            <div><span className="ge-kicker">AI consultant</span><h2 id="ai-h" className="ge-hd" style={{ fontSize: 22 }}>Not sure what you need?</h2></div>
+            <Consultant token={token} />
+          </section>
+          <section className="ge-glass ge-card ge-in i3" aria-labelledby="cat-h">
+            <div><span className="ge-kicker">What we build</span><h2 id="cat-h" className="ge-hd" style={{ fontSize: 22 }}>Services</h2></div>
+            <div className="ge-cat">{page.catalogue.slice(0, 6).map((s) => (
+              <div key={s.slug} className="item"><span className="tiny faint">{CAT[s.category] ?? "Service"}</span><strong>{s.name}</strong><span className="small muted">{s.summary}</span>
+                <span className="tiny faint" style={{ marginTop: "auto" }}>{s.price_label ?? "Quote on request"}</span></div>
+            ))}</div>
+          </section>
+        </div>
+
+        {page.problems.length > 0 && (
+          <section className="ge-glass ge-card"><h2 className="ge-hd" style={{ fontSize: 20 }}>Problems we solve</h2>
+            <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>{page.problems.map((p) => <span key={p} className="pill">{p}</span>)}</div></section>
+        )}
+
+        {page.testimonials.length > 0 && (
+          <section className="stack-sm"><h2 className="ge-hd" style={{ fontSize: 20 }}>What our clients say</h2>
+            <div className="ge-grid">{page.testimonials.map((t, i) => (
+              <figure key={i} className="ge-glass ge-card" style={{ margin: 0 }}>
+                <div aria-label={`${t.rating} out of 5 stars`} style={{ color: "var(--ge-gold)" }}>{"★".repeat(t.rating)}<span className="faint">{"★".repeat(5 - t.rating)}</span></div>
+                <blockquote style={{ margin: 0 }} className="small">“{t.quote}”</blockquote>
+                <figcaption className="tiny faint">{t.name}</figcaption>
+              </figure>
+            ))}</div>
+          </section>
+        )}
+
+        <section id="enquiry" className="ge-glass ge-card">
+          <h2 className="ge-hd" style={{ fontSize: 22 }}>Tell us about your business</h2>
+          <p className="small muted" style={{ marginTop: 0 }}>We&apos;ll reply within one working day. You can book a free discovery call right after sending this{w ? ", and you'll get your welcome code" : ""}.</p>
+          <EnquiryForm token={token} services={ENQUIRY_SERVICES} />
+        </section>
+        <p className="tiny faint" style={{ textAlign: "center" }}>{page.company}. We only use your details to respond to your enquiry.</p>
+      </div>
     </main>
   );
 }

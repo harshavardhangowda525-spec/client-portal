@@ -221,7 +221,7 @@ export async function adminDashboard(actor: Actor) {
       select i.id, i.project_id, i.number, i.amount, i.due_date, p.name as project_name from invoices i join projects p on p.id = i.project_id
       where i.status in ('issued', 'partially_paid') and i.due_date < current_date order by i.due_date`;
     const [money] = await tx<{ received: number; pending: number; outstanding: number }[]>`
-      select coalesce((select sum(amount) from payments where status = 'confirmed'), 0) as received,
+      select coalesce((select sum(amount) from payments where status = 'confirmed' and method <> 'credits'), 0) as received,
              coalesce((select sum(amount) from payments where status = 'pending'), 0) as pending,
              coalesce((select sum(i.amount - coalesce((select sum(p.amount) from payments p where p.invoice_id = i.id and p.status = 'confirmed'), 0))
                        from invoices i where i.status in ('issued', 'partially_paid')), 0) as outstanding`;

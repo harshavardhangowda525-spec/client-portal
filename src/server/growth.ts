@@ -32,7 +32,7 @@ export const DEFINITIONS: Record<string, string> = {
 const netPayments = (tx: Tx, from: string, to: string) => tx`
   coalesce(sum(case when x.status = 'confirmed' then x.amount when x.status = 'refunded' then -x.amount else 0 end), 0)
   from payments x join projects p on p.id = x.project_id
-  where x.status in ('confirmed', 'refunded') and coalesce(x.paid_on, x.created_at::date) between ${from} and ${to}`;
+  where x.status in ('confirmed', 'refunded') and x.method <> 'credits' and coalesce(x.paid_on, x.created_at::date) between ${from} and ${to}`;
 
 export async function growthDashboard(actor: Actor, days = 90) {
   assertAdmin(actor);
@@ -62,10 +62,10 @@ export async function growthDashboard(actor: Actor, days = 90) {
                  from generate_series(date_trunc('month', ${to}::date) - interval '5 months', date_trunc('month', ${to}::date), interval '1 month') d)
       select m.month,
         (select coalesce(sum(case when x.status = 'confirmed' then x.amount else -x.amount end), 0) from payments x join projects p on p.id = x.project_id
-          where x.status in ('confirmed', 'refunded') and coalesce(x.paid_on, x.created_at::date) between m.start and m.stop
+          where x.status in ('confirmed', 'refunded') and x.method <> 'credits' and coalesce(x.paid_on, x.created_at::date) between m.start and m.stop
           and exists (select 1 from leads l where l.client_id = p.client_id and l.source in ('upgrade_request', 'ai_advisor') and l.stage = 'won' and p.created_at >= l.created_at))::float as upgrades,
         (select coalesce(sum(case when x.status = 'confirmed' then x.amount else -x.amount end), 0) from payments x join projects p on p.id = x.project_id
-          where x.status in ('confirmed', 'refunded') and coalesce(x.paid_on, x.created_at::date) between m.start and m.stop
+          where x.status in ('confirmed', 'refunded') and x.method <> 'credits' and coalesce(x.paid_on, x.created_at::date) between m.start and m.stop
           and exists (select 1 from leads l join referral_attributions a on a.lead_id = l.id where l.client_id = p.client_id))::float as referrals
       from m order by m.month`;
 

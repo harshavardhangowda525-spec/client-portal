@@ -28,7 +28,7 @@ export default async function ProposalsPage({ searchParams }: { searchParams: Pr
   return (
     <>
       <PageHead eyebrow="Sales" title="Proposals" sub="Create, price and send proposals for websites and apps."
-        actions={<Link href="/admin/proposals/new" className="btn btn-primary"><Icon name="plus" /> New proposal</Link>} />
+        actions={<div className="row" style={{ gap: 8, flexWrap: "wrap" }}><Link href="/admin/proposals/ai" className="btn btn-primary"><Icon name="sparkle" /> New with AI</Link><Link href="/admin/proposals/new" className="btn"><Icon name="plus" /> New proposal</Link></div>} />
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 10 }}>
         {stat("Total", s.total)}
         {stat("Draft", s.draft + s.ready, "draft")}

@@ -36,7 +36,9 @@ export async function ClientShell({ actor, projectId, children }: { actor: Actor
       { href: "/portal/services", label: "Services", icon: "store" },
       { href: "/portal/advisor", label: "AI advisor", icon: "sparkle" },
       { href: "/portal/meetings", label: "Meetings", icon: "calendar" },
-      { href: "/portal/referrals", label: "Refer & earn", icon: "gift" },
+      { href: "/portal/offers", label: "Offers", icon: "gift" },
+      { href: "/portal/wallet", label: "Infinity Credits", icon: "wallet" },
+      { href: "/portal/referrals", label: "Growth Partner", icon: "users" },
     ],
   });
   groups.push({
@@ -62,7 +64,7 @@ export async function ClientShell({ actor, projectId, children }: { actor: Actor
         { href: `/portal/${pid}/timeline`, label: "Progress", icon: "timeline" },
         { href: `/portal/${pid}/payments`, label: "Pay", icon: "wallet" },
         { href: `/portal/${pid}/messages`, label: "Messages", icon: "chat", count: unreadMsgs },
-        { href: "/portal/services", label: "Services", icon: "store" },
+        { href: "/portal/offers", label: "Offers", icon: "gift" },
       ] : undefined}
       user={{ name: actor.name, sub: business || actor.email, initials: initials(actor.name) }}
       logout={viewing

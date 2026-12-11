@@ -36,7 +36,15 @@ export async function landing(token: string, ip?: string | null) {
   const testimonials = await withDb(SYSTEM, (tx) => tx<{ comments: string; overall: number; owner_name: string; business_name: string }[]>`
     select f.comments, f.overall, c.owner_name, c.business_name from project_feedback f join client_profiles c on c.id = f.client_id
     where f.testimonial_consent and f.testimonial_approved and f.comments is not null and length(f.comments) > 10 order by f.created_at desc limit 6`);
+  // The referrer's name is shown only when that client has turned it on; never any other detail.
+  const [ref] = await withDb(SYSTEM, (tx) => tx<{ show: boolean; owner_name: string; business_name: string }[]>`
+    select show_name_to_referrals as show, owner_name, business_name from client_profiles where id = ${link.client_id}`);
+  const catalogue = await withDb(SYSTEM, (tx) => tx<{ slug: string; name: string; summary: string; category: string; icon: string; benefits: string[]; price_label: string | null }[]>`
+    select slug, name, summary, category, icon, benefits, price_label from service_catalog where is_active order by position, name`);
+  const g = await (await import("./growth-engine")).getGrowthSettings();
   return {
+    referrer: ref?.show ? { name: ref.owner_name.split(" ")[0], business: ref.business_name } : null,
+    catalogue, welcome: g.enabled && g.welcome.enabled ? g.welcome : null,
     headline: s.landing_headline, intro: s.landing_intro, services: s.landing_services, problems: s.landing_problems, company: company().name,
     testimonials: testimonials.map((t) => ({ quote: t.comments.slice(0, 400), rating: t.overall, name: `${t.owner_name.split(" ")[0]}, ${t.business_name}` })),
   };
@@ -75,7 +83,8 @@ export async function submitEnquiry(token: string, input: unknown, meta: { ip?: 
     if (dup) {
       await tx`update leads set booking_token_hash = ${booking.hash} where id = ${dup.id}`;
       await tx`insert into lead_activities (lead_id, kind, body, data) values (${dup.id}, 'duplicate', ${"Another enquiry was submitted through a referral link"}, ${tx.json({ service: d.service, problem: d.problem.slice(0, 500) } as never)})`;
-      return { leadId: dup.id, token: booking.token, duplicate: true, flags: [] as string[] };
+      const [w] = await tx<{ code: string; ends_at: Date }[]>`select code, ends_at from coupons where lead_id = ${dup.id} and kind = 'welcome' and is_active and ends_at > now()`;
+      return { leadId: dup.id, token: booking.token, duplicate: true, flags: [] as string[], welcome: w ?? null };
     }
     const referrer = await tx<{ email: string }[]>`select email from client_profiles where id = ${link.client_id}
       union select email from users where client_id = ${link.client_id}`;
@@ -98,14 +107,19 @@ export async function submitEnquiry(token: string, input: unknown, meta: { ip?: 
       await tx`insert into referral_attributions (lead_id, referrer_client_id, link_id, project_id, method) values (${lead.id}, ${link.client_id}, ${link.id}, ${w?.project_id ?? null}, 'link')`;
     }
     await tx`insert into lead_activities (lead_id, kind, body, data) values (${lead.id}, 'created', ${"Enquiry submitted through a client referral link"}, ${tx.json({ flags } as never)})`;
-    return { leadId: lead.id, token: booking.token, duplicate: false, flags, referrerClientId: link.client_id };
+    const welcome = await (await import("./growth-engine")).welcomeCouponForLead(tx, lead.id);
+    return { leadId: lead.id, token: booking.token, duplicate: false, flags, referrerClientId: link.client_id, welcome };
   });
   if (!out.duplicate) {
     await emit("referral.enquiry.submitted", `referral.enquiry.submitted:${out.leadId}`, { lead_id: out.leadId, client_id: link.client_id }, { flags: out.flags });
   }
   await referralEmail({ key: `lead-ack:${out.leadId}:${out.duplicate ? Date.now() : "first"}`, to: email, subject: `Thanks for contacting ${company().name}`,
-    body: `Hi ${d.contact_name.split(" ")[0]},\n\nThanks for your enquiry about ${d.service.toLowerCase()}. We'll review it and get back to you soon.\n\nWant to talk sooner? Pick a time for a free discovery call:\n${appUrl()}/book/${out.token}\n\n${company().name}` });
-  return { token: out.token, duplicate: out.duplicate };
+    body: `Hi ${d.contact_name.split(" ")[0]},\n\nThanks for your enquiry about ${d.service.toLowerCase()}. We'll review it and get back to you soon.${out.welcome ? `\n\nYour welcome offer: ${welcomeText(out.welcome)}` : ""}\n\nWant to talk sooner? Pick a time for a free discovery call:\n${appUrl()}/book/${out.token}\n\n${company().name}` });
+  return { token: out.token, duplicate: out.duplicate, welcome: out.welcome ? { code: out.welcome.code, ends_at: out.welcome.ends_at } : null };
+}
+
+function welcomeText(w: { code: string; ends_at: Date }) {
+  return `use code ${w.code} before ${new Date(w.ends_at).toLocaleDateString("en-IN", { day: "numeric", month: "long", timeZone: "Asia/Kolkata" })} for a discount on your first project.`;
 }
 
 import { _handlers } from "./referrals";

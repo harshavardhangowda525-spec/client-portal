@@ -108,7 +108,10 @@ export async function bookingContext(token: string) {
     const [call] = await tx<{ id: string; starts_at: Date; ends_at: Date; meeting_type: MeetingType; meeting_link: string | null }[]>`
       select id, starts_at, ends_at, meeting_type, meeting_link from discovery_calls where lead_id = ${l.id} and status = 'scheduled' and ends_at > now() order by starts_at limit 1`;
     const { days, settings } = await availableSlots(new Date(), tx);
-    return { lead: { business_name: l.business_name, first_name: (l.contact_name ?? "").split(" ")[0] || null }, call: call ?? null, days, meetingTypes: settings.meeting_types };
+    const [welcome] = await tx<{ code: string; ends_at: Date; percent: number; max_discount: number | null }[]>`
+      select code, ends_at, percent::float, max_discount from coupons where lead_id = ${l.id} and kind = 'welcome' and is_active and ends_at > now()
+        and not exists (select 1 from coupon_redemptions r where r.coupon_id = coupons.id)`;
+    return { lead: { business_name: l.business_name, first_name: (l.contact_name ?? "").split(" ")[0] || null }, call: call ?? null, days, meetingTypes: settings.meeting_types, welcome: welcome ?? null };
   });
 }
 

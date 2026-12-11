@@ -114,3 +114,22 @@ export async function saveCatalogItemAction(kind: Pricing.CatalogKind, id: strin
 export async function deleteCatalogItemAction(kind: Pricing.CatalogKind | "package", id: string) {
   return run("admin", async (a) => { await Pricing.deleteCatalogItem(a, kind, id); return "Deleted."; });
 }
+
+// ---- AI drafts from notes ----
+export async function aiDraftProposalAction(payload: unknown): Promise<ActionState> {
+  const { draftProposalFromNotes } = await import("@/server/proposal-ai");
+  return run("admin", async (actor) => {
+    const r = await draftProposalFromNotes(actor, payload);
+    return { message: r.usedAi ? "Draft ready. Check it, then send." : "Draft created from your defaults.", data: { proposalId: r.proposalId } };
+  });
+}
+
+export async function transcribeProposalNoteAction(fd: FormData): Promise<ActionState> {
+  const { transcribeNote } = await import("@/server/proposal-ai");
+  return run("admin", async (actor) => {
+    const f = fd.get("audio");
+    if (!(f instanceof File) || f.size === 0) throw new AppError("No recording was received.");
+    const text = await transcribeNote(actor, { data: Buffer.from(await f.arrayBuffer()), type: f.type || "audio/webm", name: f.name || "note.webm" });
+    return { data: { text } };
+  });
+}
