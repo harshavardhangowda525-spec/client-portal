@@ -101,32 +101,27 @@ describe("Service marketplace", () => {
   });
 });
 
-describe("Referral rewards", () => {
-  it("a converted referral becomes an eligible reward only while a campaign is active; admins approve and issue it", async () => {
+describe("Referral rewards (retired: replaced by Infinity Credits)", () => {
+  it("never creates new rewards, can't switch a campaign on, and keeps old rewards decidable as history", async () => {
     const referrer = await makeClientWithProject(admin, "Ref");
     const today = new Date().toISOString().slice(0, 10);
-    const campaignId = await RW.saveCampaign(admin, null, { name: "Winter", reward_type: "renewal_credit", reward_value: 2000, reward_text: "₹2,000 off your next renewal", starts_on: today, is_active: true });
-    // A referred lead with an attribution that converts
+    const base = { name: "Winter", reward_type: "renewal_credit", reward_value: 2000, reward_text: "₹2,000 off your next renewal", starts_on: today };
+    await expect(RW.saveCampaign(admin, null, { ...base, is_active: true })).rejects.toThrow(/Infinity Credits/);
+    const off = await RW.saveCampaign(admin, null, { ...base, is_active: false });
+    // Even an old campaign row still marked active creates nothing.
+    await rawSystem((tx) => tx`update referral_campaigns set is_active = true where id = ${off}`);
     const [l] = await rawSystem((tx) => tx<{ id: string }[]>`insert into leads (business_name, stage, converted_at) values (${uniq("Dental")}, 'won', now()) returning id`);
     await rawSystem((tx) => tx`insert into referral_attributions (lead_id, referrer_client_id, method) values (${l.id}, ${referrer.clientId}, 'link')`);
-    const rewardId = await RW.onReferralConverted(l.id);
-    expect(rewardId).toBeTruthy();
-    expect(await RW.onReferralConverted(l.id)).toBeNull(); // one reward per lead
-    const mine = await RW.myRewards(referrer.client);
-    expect(mine.campaign?.id).toBe(campaignId);
-    expect(mine.rewards[0]).toMatchObject({ status: "eligible", reward_text: "₹2,000 off your next renewal" });
-    await expect(RW.decideReward(admin, rewardId!, { decision: "issued" })).rejects.toThrow(/can't be marked issued/);
-    await expect(RW.decideReward(admin, rewardId!, { decision: "rejected" })).rejects.toThrow(/reason/);
-    await expect(RW.decideReward(referrer.client, rewardId!, { decision: "approved" })).rejects.toThrow();
-    await RW.decideReward(admin, rewardId!, { decision: "approved" });
-    // A refund before issuing reverses it
+    expect(await RW.onReferralConverted(l.id)).toBeNull();
+    expect(await rawSystem((tx) => tx`select 1 from referral_rewards where lead_id = ${l.id}`)).toHaveLength(0);
+    await rawSystem((tx) => tx`update referral_campaigns set is_active = false where id = ${off}`);
+    // A reward that existed before the switch is still history the admin can decide, and a refund reverses it.
+    const [w] = await rawSystem((tx) => tx<{ id: string }[]>`insert into referral_rewards (lead_id, campaign_id, client_id, reward_text, reward_value)
+      values (${l.id}, ${off}, ${referrer.clientId}, ${base.reward_text}, 2000) returning id`);
+    await expect(RW.decideReward(admin, w.id, { decision: "rejected" })).rejects.toThrow(/reason/);
+    await RW.decideReward(admin, w.id, { decision: "approved" });
     await RW.onConversionReversed(l.id);
     expect((await RW.myRewards(referrer.client)).rewards[0].status).toBe("reversed");
-    // Campaign switched off: no new rewards
-    await RW.saveCampaign(admin, campaignId, { name: "Winter", reward_type: "renewal_credit", reward_value: 2000, reward_text: "₹2,000 off your next renewal", starts_on: today, is_active: false });
-    const [l2] = await rawSystem((tx) => tx<{ id: string }[]>`insert into leads (business_name, stage, converted_at) values (${uniq("Cafe")}, 'won', now()) returning id`);
-    await rawSystem((tx) => tx`insert into referral_attributions (lead_id, referrer_client_id, method) values (${l2.id}, ${referrer.clientId}, 'link')`);
-    expect(await RW.onReferralConverted(l2.id)).toBeNull();
   });
 });
 

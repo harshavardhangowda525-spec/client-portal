@@ -26,9 +26,6 @@ export async function setInquiryStatusAction(id: string, _: ActionState, fd: For
 }
 
 // ---- Referral rewards ----
-export async function saveCampaignAction(id: string | null, _: ActionState, fd: FormData) {
-  return run("admin", async (a) => { await RW.saveCampaign(a, id, { ...form(fd), is_active: checkbox(fd, "is_active") }); return "Campaign saved."; });
-}
 export async function decideRewardAction(id: string, _: ActionState, fd: FormData) {
   return run("admin", async (a) => { await RW.decideReward(a, id, form(fd)); return "Reward updated and the client was notified."; });
 }
