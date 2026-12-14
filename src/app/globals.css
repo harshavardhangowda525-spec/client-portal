@@ -143,6 +143,12 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 18px 0; }
 .view-as-banner { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 9px 16px;
   background: rgba(251, 191, 36, 0.14); border-bottom: 1px solid rgba(251, 191, 36, 0.4); color: #fde68a; font-size: 13px; }
 .view-as-banner span { flex: 1; min-width: 200px; }
+.offer-banner { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 10px; padding: 9px 16px; font-size: 13px;
+  background: linear-gradient(90deg, rgba(242,198,109,.16), rgba(61,139,255,.10)); border-bottom: 1px solid rgba(242,198,109,.38); animation: page-in .3s var(--ease); }
+.offer-banner-ic { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 99px; background: rgba(242,198,109,.2); color: #F2C66D; }
+.offer-banner-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.offer-banner-body { color: var(--text-2); }
+@media (max-width: 640px) { .offer-banner-body { display: none; } }
 .rec-dot { width: 10px; height: 10px; border-radius: 99px; background: #ef4444; box-shadow: 0 0 0 0 rgba(239,68,68,.6); animation: rec-pulse 1.4s infinite; }
 @keyframes rec-pulse { 0% { box-shadow: 0 0 0 0 rgba(239,68,68,.6); } 70% { box-shadow: 0 0 0 10px rgba(239,68,68,0); } 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0); } }
 .chat { display: flex; flex-direction: column; gap: 10px; }
@@ -594,6 +600,8 @@ html[data-theme="light"] .frame-wrap { background: #eef2f9; }
 html[data-theme="light"] dialog.modal { background: rgba(255, 255, 255, 0.98); box-shadow: 0 40px 80px -24px rgba(15, 23, 42, 0.35); }
 html[data-theme="light"] dialog.modal::backdrop { background: rgba(15, 23, 42, 0.35); }
 html[data-theme="light"] .view-as-banner { color: #92400e; background: #fffbeb; }
+html[data-theme="light"] .offer-banner { background: linear-gradient(90deg, #fdf3dc, #eef4ff); border-bottom-color: #f1d9a0; }
+html[data-theme="light"] .offer-banner-ic { color: #b7791f; }
 html[data-theme="light"] .empty .icon { background: #e7effe; color: #2563eb; border-color: #c7d7fb; }
 html[data-theme="light"] .tint.blue { background: #e7effe; } html[data-theme="light"] .tint.violet { background: #eeebff; }
 html[data-theme="light"] .tint.green { background: #e2f5ee; } html[data-theme="light"] .tint.amber { background: #fdf1de; }

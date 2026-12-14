@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requireClient } from "@/lib/session";
-import { myOffers, myOfferMessages, myGrowth, pushStatus } from "@/server/growth-engine";
+import { myOffers, myOfferMessages, myGrowth, pushStatus, markOffersSeen } from "@/server/growth-engine";
 import { Aurora, CountUp, Countdown, TiltCard, ClaimButton, ProgressOrb, Ticker } from "@/components/growth/motion";
 import { PushSetup } from "@/components/growth/push-setup";
 import { ActionForm, Submit } from "@/components/forms";
@@ -13,12 +13,13 @@ export const dynamic = "force-dynamic";
 
 const offerText = (o: { percent: number | null; amount: number | null; max_discount: number | null }) =>
   o.percent != null ? `${Number(o.percent)}% off${o.max_discount ? ` (up to ₹${o.max_discount.toLocaleString("en-IN")})` : ""}` : `₹${(o.amount ?? 0).toLocaleString("en-IN")} off`;
-const msgIcon: Record<string, IconName> = { offer: "gift", tier_up: "star", credits_pending: "wallet", credits_approved: "wallet", credits_redeem: "receipt", credits_unused: "wallet", credits_expiring: "clock" };
-const dotColor = (t: string) => (t === "offer" ? "#F2C66D" : t.startsWith("credits") ? "#34D399" : t === "tier_up" ? "#B9A3FF" : "#3D8BFF");
+const msgIcon: Record<string, IconName> = { offer: "gift", referral_offer: "users", tier_up: "star", credits_pending: "wallet", credits_approved: "wallet", credits_redeem: "receipt", credits_unused: "wallet", credits_expiring: "clock" };
+const dotColor = (t: string) => (t === "offer" || t === "referral_offer" ? "#F2C66D" : t.startsWith("credits") ? "#34D399" : t === "tier_up" ? "#B9A3FF" : "#3D8BFF");
 
 export default async function OffersPage({ searchParams }: { searchParams: Promise<{ welcome?: string }> }) {
   const actor = await requireClient();
   const [o, msgs, g, push, sp] = await Promise.all([myOffers(actor), myOfferMessages(actor), myGrowth(actor), pushStatus(actor), searchParams]);
+  await markOffersSeen(actor); // the client has now seen every new offer: clears the badge and banner
   const first = actor.name.split(" ")[0];
   const offers = o.campaigns.filter((c) => c.status === "active");
   const waiting = offers.length + o.open.length + (o.balance.available > 0 ? 1 : 0);

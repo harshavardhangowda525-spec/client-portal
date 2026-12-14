@@ -313,6 +313,13 @@ Migrations `011` and `012_growth_engine.sql` add this. Existing payments, invoic
 
 **Offers first.** At login a client lands on **Offers** (`/portal/offers`) while they have live offers (they can turn this off). Admins create time-limited campaigns with a unique code, choose the reminder days, and channels (in portal, phone, email). Limits: 2 offer messages per client per week; opted-out clients get none; an optional "approve each day's messages first" switch. Coupons never stack (one per invoice) and are applied only to draft invoices.
 
+**Offer and referral notifications.** Clients hear about every new offer straight away, in the portal and on their phone (Web Push, no third-party service and no cost):
+- **Campaigns** starting today are announced the moment you create them, with the exact terms (discount, cap, service, end date, code). Clients who join later get the announcement on the next daily run. The first announcement of an offer always goes out; only reminders count toward the weekly limit.
+- **Coupons** for existing clients, everyone or one client notify those clients when created (untick *Notify the clients who can use it now* to skip). "New clients only" codes notify nobody.
+- **Referral offers:** *Announce a referral offer* (`/admin/growth-engine/campaigns`) sends your message plus the live referral terms (tier credit % and the welcome offer for referred businesses), optionally by email too. Raising a tier's % or improving the welcome offer in the settings tells clients automatically.
+- **In the portal:** a "New offer" strip appears at the top of every page and the **Offers** tab shows a count until the client opens Offers (or Growth Partner for referral offers) or dismisses it.
+- Clients who turned off offer reminders never get any of these.
+
 **Prospects.** The referral landing page (`/r/<token>`) shows the referrer's first name only if that client allowed it (never contact details), a personal welcome offer (default 10% off, max ₹10,000, valid 10 days) created when they enquire, and a public AI consultant. The consultant suggests only catalogue services, stores nothing the visitor types, works only on an active link, and is limited to 20 questions per visitor per day.
 
 **Admin.** **Growth engine** (`/admin/growth-engine`): key numbers, the 8-stage referral pipeline, revenue vs credits by month, credit requests to apply, top partners, flagged activity and manual credit adjustments (always audited). **Offers & credits setup** (`/admin/growth-engine/campaigns`): campaigns, coupons, tiers and follow-up timing.

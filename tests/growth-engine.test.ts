@@ -137,14 +137,14 @@ describe("Infinity Credits", () => {
 describe("Coupons and offer campaigns", () => {
   it("validates, applies once to a draft invoice and never stacks", async () => {
     const c = await makeClientWithProject(admin, "Coupon");
-    const code = await GE.createCoupon(admin, { name: "SEO launch", kind: "service", discount_type: "percent", value: 20, max_discount: 3000, audience: "clients" });
+    const { code } = await GE.createCoupon(admin, { name: "SEO launch", kind: "service", discount_type: "percent", value: 20, max_discount: 3000, audience: "clients" });
     expect((await GE.checkCoupon(c.client, code, 10_000)).discount).toBe(2000);
     expect((await GE.checkCoupon(c.client, code, 50_000)).discount).toBe(3000);
     const inv = await B.createInvoice(admin, c.projectId, { title: "SEO", amount: 10_000 });
     await GE.applyCouponToInvoice(admin, inv, code);
     const [i] = await rawSystem((tx) => tx<{ amount: string }[]>`select amount from invoices where id = ${inv}`);
     expect(Number(i.amount)).toBe(8000);
-    const other = await GE.createCoupon(admin, { name: "Other", kind: "limited", discount_type: "amount", value: 500, audience: "everyone" });
+    const { code: other } = await GE.createCoupon(admin, { name: "Other", kind: "limited", discount_type: "amount", value: 500, audience: "everyone" });
     await expect(GE.applyCouponToInvoice(admin, inv, other)).rejects.toThrow(/can't be combined/);
     const inv2 = await B.createInvoice(admin, c.projectId, { title: "More", amount: 10_000 });
     await expect(GE.applyCouponToInvoice(admin, inv2, code)).rejects.toThrow(/already used/);
@@ -176,6 +176,94 @@ describe("Coupons and offer campaigns", () => {
     const [cp] = await rawSystem((tx) => tx<{ is_active: boolean }[]>`select is_active from coupons where code = ${camp.code}`);
     expect(cp.is_active).toBe(false);
     await expect(GE.checkCoupon(a.client, camp.code, 10_000)).rejects.toThrow(/isn't valid/);
+  });
+});
+
+describe("Offer notifications", () => {
+  const offerNotes = (clientId: string, type = "offer") => rawSystem((tx) => tx<{ title: string; body: string; link: string; push_state: string; read_at: Date | null }[]>`
+    select n.title, n.body, n.link, n.push_state, n.read_at from notifications n join users u on u.id = n.user_id where u.client_id = ${clientId} and n.type = ${type} order by n.created_at`);
+
+  it("a campaign starting today is announced at once, with the offer's terms, and late joiners hear about it on the next run", async () => {
+    const a = await makeClientWithProject(admin, "LaunchA");
+    const out = await makeClientWithProject(admin, "LaunchOut");
+    await GE.setReferralPreferences(out.client, { offers_opt_out: true });
+    const start = istToday();
+    const title = uniq("Launch offer");
+    const camp = await GE.createCampaign(admin, { name: uniq("Launch"), audience: "clients", starts_on: start, title, message: "SEO for your site.",
+      discount_type: "percent", value: 15, max_discount: 4000, reminder_days: [1, 9], channels: ["portal", "push"] });
+    expect(camp.announced).toBeGreaterThan(0);
+    const mine = (await offerNotes(a.clientId)).filter((n) => n.title.includes(title));
+    expect(mine).toHaveLength(1);
+    expect(mine[0].body).toContain("15% off (up to ₹4,000)");
+    expect(mine[0].body).toContain(camp.code);
+    expect(mine[0].push_state).toBe("pending");
+    expect((await offerNotes(out.clientId)).filter((n) => n.title.includes(title))).toHaveLength(0);
+    expect((await GE.unreadOffers(a.client)).count).toBeGreaterThan(0);
+
+    // A client who joins on day 3 (not a reminder day) still gets the launch message once.
+    const late = await makeClientWithProject(admin, "LaunchLate");
+    const at = (day: number) => new Date(`${addDays(start, day - 1)}T10:00:00+05:30`);
+    await GE.runCampaigns(at(3));
+    await GE.runCampaigns(at(3));
+    const lateNotes = (await offerNotes(late.clientId)).filter((n) => n.title.includes(title));
+    expect(lateNotes.map((n) => n.title)).toEqual([`New offer: ${title}`]);
+    expect((await offerNotes(a.clientId)).filter((n) => n.title.includes(title))).toHaveLength(1); // no extra message on day 3
+    await GE.cancelCampaign(admin, camp.id);
+  });
+
+  it("a new coupon notifies the clients who can use it, never prospects-only codes or opted-out clients", async () => {
+    const a = await makeClientWithProject(admin, "CouponA");
+    const out = await makeClientWithProject(admin, "CouponOut");
+    await GE.setReferralPreferences(out.client, { offers_opt_out: true });
+    const name = uniq("Loyalty");
+    const r = await GE.createCoupon(admin, { name, kind: "loyalty", discount_type: "amount", value: 2500, audience: "clients", notify: true });
+    expect(r.notified).toBeGreaterThan(0);
+    const [n] = (await offerNotes(a.clientId)).filter((x) => x.title === `New offer: ${name}`);
+    expect(n.body).toContain("₹2,500 off");
+    expect(n.body).toContain(r.code);
+    expect((await offerNotes(out.clientId)).filter((x) => x.title.includes(name))).toHaveLength(0);
+    const p = await GE.createCoupon(admin, { name: uniq("Prospects"), kind: "limited", discount_type: "percent", value: 5, audience: "prospects", notify: true });
+    expect(p.notified).toBe(0);
+    const one = await GE.createCoupon(admin, { name: uniq("Just you"), kind: "loyalty", discount_type: "percent", value: 5, audience: "single_client", client_id: a.clientId, notify: true });
+    expect(one.notified).toBe(1);
+  });
+
+  it("referral offers are announced to clients with the live terms and cleared once seen", async () => {
+    const a = await makeClientWithProject(admin, "RefA");
+    const out = await makeClientWithProject(admin, "RefOut");
+    await GE.setReferralPreferences(out.client, { offers_opt_out: true });
+    const title = uniq("Refer a friend");
+    const n = await GE.announceReferralOffer(admin, { title, message: "Know a business that needs an app?", audience: "clients" });
+    expect(n).toBeGreaterThan(0);
+    const [note] = await offerNotes(a.clientId, "referral_offer");
+    expect(note.title).toBe(title);
+    expect(note.link).toBe("/portal/referrals");
+    expect(note.body).toContain("Know a business that needs an app?");
+    expect(note.body).toMatch(/earn 5% of what they pay back as Infinity Credits/);
+    expect(await offerNotes(out.clientId, "referral_offer")).toHaveLength(0);
+    const unread = await GE.unreadOffers(a.client);
+    expect(unread.latest?.type).toBe("referral_offer");
+    await GE.markOffersSeen(a.client, "referral_offer");
+    expect((await offerNotes(a.clientId, "referral_offer"))[0].read_at).not.toBeNull();
+    await expect(GE.announceReferralOffer(a.client, { title: "x" })).rejects.toThrow();
+  });
+
+  it("raising referral rewards tells clients automatically; other setting changes don't", async () => {
+    const a = await makeClientWithProject(admin, "RefUp");
+    const before = await GE.getGrowthSettings();
+    const save = (s: typeof before) => GE.saveGrowthSettings(admin, s);
+    try {
+      expect(await save({ ...before, pending_days: before.pending_days + 1 })).toBe(0);
+      const n = await save({ ...before, tiers: before.tiers.map((t) => (t.key === "gold" ? { ...t, percent: t.percent + 1 } : t)) });
+      expect(n).toBeGreaterThan(0);
+      const notes = await offerNotes(a.clientId, "referral_offer");
+      expect(notes.at(-1)?.title).toBe("Referral rewards just went up");
+      expect(notes.at(-1)?.body).toContain(`Gold ${before.tiers[1].percent + 1}%`);
+      expect(GE.referralOfferImproved(before, { ...before, welcome: { ...before.welcome, percent: before.welcome.percent - 1 } })).toBe(false);
+      expect(GE.referralOfferImproved(before, { ...before, welcome: { ...before.welcome, max_discount: before.welcome.max_discount + 1000 } })).toBe(true);
+    } finally {
+      await save(before);
+    }
   });
 });
 

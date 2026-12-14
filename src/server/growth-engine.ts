@@ -74,10 +74,25 @@ export async function saveGrowthSettings(actor: Actor, input: unknown) {
   const [s, g, p] = d.tiers;
   if (s.key !== "silver" || g.key !== "gold" || p.key !== "platinum") throw new AppError("Tiers must be Silver, Gold and Platinum in that order.");
   if (!(s.min_referrals <= g.min_referrals && g.min_referrals <= p.min_referrals)) throw new AppError("Each tier needs at least as many referrals as the one before it.");
-  await withDb(actor, async (tx) => {
+  return withDb(actor, async (tx) => {
+    const before = await getGrowthSettings(tx);
     await tx`insert into app_settings (key, value) values ('growth_engine', ${tx.json(d as never)}) on conflict (key) do update set value = excluded.value, updated_at = now()`;
     await audit(tx, actor, "growth.settings_updated", "settings", "growth_engine", null, { enabled: d.enabled, tiers: d.tiers.map((t) => `${t.key}:${t.percent}%/${t.min_referrals}`), cap: d.cap_per_referral });
+    // Better referral rewards are news: tell clients automatically.
+    const after = await getGrowthSettings(tx);
+    if (!after.enabled || !referralOfferImproved(before, after)) return 0;
+    const n = await broadcastReferralOffer(tx, { title: "Referral rewards just went up", message: "", audience: "clients", email: false }, after);
+    await audit(tx, actor, "referral_offer.announced", "settings", "growth_engine", null, { title: "Referral rewards just went up", audience: "clients", clients: n, auto: true });
+    return n;
   });
+}
+
+/** True when any tier pays a higher percentage, or the welcome offer for referred businesses got better or was switched on. */
+export function referralOfferImproved(a: GrowthSettings, b: GrowthSettings) {
+  if (!a.enabled) return b.enabled;
+  if (b.tiers.some((t) => t.percent > (a.tiers.find((x) => x.key === t.key)?.percent ?? Infinity))) return true;
+  if (!b.welcome.enabled) return false;
+  return !a.welcome.enabled || b.welcome.percent > a.welcome.percent || b.welcome.max_discount > a.welcome.max_discount;
 }
 
 export function tierFor(s: GrowthSettings, successful: number) {
@@ -466,6 +481,23 @@ export function discountFor(c: Pick<Coupon, "percent" | "amount" | "max_discount
 
 const genCode = (prefix: string) => `${prefix}-${randomBytes(5).toString("base64url").toUpperCase().replace(/[^A-Z0-9]/g, "X").slice(0, 6)}`;
 
+type OfferTerms = { percent: number | string | null; amount: number | null; max_discount: number | null; service?: string | null; ends_at?: Date | string | null; code?: string | null };
+/** Plain-language summary of an offer, used in every notification so clients see exactly what they get. */
+export function describeOffer(o: OfferTerms) {
+  const off = o.percent != null ? `${Number(o.percent)}% off${o.max_discount ? ` (up to ₹${o.max_discount.toLocaleString("en-IN")})` : ""}` : `₹${(o.amount ?? 0).toLocaleString("en-IN")} off`;
+  const until = o.ends_at ? ` until ${new Date(o.ends_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" })}` : "";
+  return `${off}${o.service ? ` on ${o.service}` : ""}${until}.${o.code ? ` Use code ${o.code}.` : ""}`;
+}
+
+/** Portal + phone notification for every active portal user of these clients. Returns how many clients were told. */
+async function notifyClients(tx: Tx, clientIds: string[], n: { type: string; title: string; body: string; link: string; push?: boolean }) {
+  if (!clientIds.length) return 0;
+  const users = await tx<{ id: string }[]>`select id from users where client_id = any(${clientIds}::uuid[]) and role = 'client' and disabled_at is null`;
+  if (users.length) await tx`insert into notifications ${tx(users.map((u) => ({ user_id: u.id, type: n.type, title: n.title.slice(0, 200), body: n.body.slice(0, 2000), link: n.link,
+    push_state: n.push === false ? "none" : "pending" })))}`;
+  return clientIds.length;
+}
+
 /** Check a code for a client (or a prospect's lead) and a purchase. Throws a user-safe reason when it can't be used. */
 export async function validateCouponTx(tx: Tx, rawCode: string, who: { clientId?: string | null; leadId?: string | null }, purchase: number, serviceId?: string | null) {
   const code = String(rawCode ?? "").trim().toUpperCase();
@@ -545,6 +577,7 @@ const couponSchema = z.object({
   client_id: z.string().optional().transform((v) => v || null),
   ends_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal("").transform(() => undefined)),
   max_uses: z.coerce.number().int().positive().optional().or(z.literal("").transform(() => undefined)),
+  notify: z.boolean().default(false),
 });
 
 export async function createCoupon(actor: Actor, input: unknown) {
@@ -562,8 +595,23 @@ export async function createCoupon(actor: Actor, input: unknown) {
       max_discount: d.max_discount ?? null, min_purchase: d.min_purchase, service_id: d.service_id, audience: d.audience,
       client_id: d.audience === "single_client" ? d.client_id : null, ends_at: d.ends_on ? new Date(`${d.ends_on}T23:59:59+05:30`) : null,
       max_uses: d.max_uses ?? null, created_by: actor.userId })} returning id`;
-    await audit(tx, actor, "coupon.created", "coupon", c.id, null, { code, kind: d.kind });
-    return code;
+    // Tell the clients who can use it, straight away (portal + phone). Prospect-only codes reach nobody here.
+    let notified = 0;
+    if (d.notify && d.audience !== "prospects") {
+      const s = await getGrowthSettings(tx);
+      if (s.enabled) {
+        const people = d.audience === "single_client"
+          ? (await audienceClients(tx, "clients")).filter((p) => p.id === d.client_id)
+          : await audienceClients(tx, "clients");
+        const [svc] = d.service_id ? await tx<{ name: string }[]>`select name from service_catalog where id = ${d.service_id}` : [];
+        const terms = describeOffer({ percent: d.discount_type === "percent" ? d.value : null, amount: d.discount_type === "amount" ? Math.round(d.value) : null,
+          max_discount: d.max_discount ?? null, service: svc?.name, ends_at: d.ends_on ? new Date(`${d.ends_on}T23:59:59+05:30`) : null, code });
+        const min = d.min_purchase > 0 ? ` On purchases of ₹${d.min_purchase.toLocaleString("en-IN")} or more.` : "";
+        notified = await notifyClients(tx, people.map((p) => p.id), { type: "offer", title: `New offer: ${d.name}`, body: `${terms}${min}`, link: "/portal/offers" });
+      }
+    }
+    await audit(tx, actor, "coupon.created", "coupon", c.id, null, { code, kind: d.kind, notified });
+    return { code, notified };
   });
 }
 
@@ -652,8 +700,17 @@ export async function createCampaign(actor: Actor, input: unknown) {
       starts_at: new Date(`${d.starts_on}T00:00:00+05:30`), ends_at: ends, created_by: actor.userId })} returning id`;
     const people = await audienceClients(tx, d.audience);
     if (people.length) await tx`insert into campaign_recipients ${tx(people.map((p) => ({ campaign_id: c.id, client_id: p.id, coupon_id: cp.id })))} on conflict do nothing`;
-    await audit(tx, actor, "campaign.created", "offer_campaign", c.id, null, { audience: d.audience, recipients: people.length, code });
-    return { id: c.id, recipients: people.length, code };
+    // Starting today: announce it now instead of waiting for tomorrow's daily run.
+    let announced = 0, queued = 0;
+    const s = await getGrowthSettings(tx);
+    if (s.enabled && d.starts_on <= istToday()) {
+      const r = await processCampaign(tx, { id: c.id, title: d.title, message: d.message, channels: d.channels, duration_days: d.duration_days, starts_on: d.starts_on,
+        reminder_days: days, require_approval: d.require_approval, audience: d.audience }, s, new Date());
+      announced = r.sent; queued = r.queued;
+      if (queued) await notifyAdmins(tx, actor, { type: "offer_approval", link: "/admin/growth-engine/campaigns", title: `${queued} offer messages are waiting for your approval` });
+    }
+    await audit(tx, actor, "campaign.created", "offer_campaign", c.id, null, { audience: d.audience, recipients: people.length, code, announced });
+    return { id: c.id, recipients: people.length, code, announced, queued };
   });
 }
 
@@ -668,14 +725,22 @@ export async function cancelCampaign(actor: Actor, campaignId: string) {
   });
 }
 
-async function sendCampaignMessage(tx: Tx, c: { id: string; title: string; message: string; channels: string[]; duration_days: number; starts_on: string }, clientId: string, day: number, code: string | null) {
+type CampaignRow = { id: string; title: string; message: string; channels: string[]; duration_days: number; starts_on: string; reminder_days: number[]; require_approval: boolean; audience: string };
+type CampaignCoupon = { code: string; percent: number | null; amount: number | null; max_discount: number | null; ends_at: Date | null; service: string | null };
+
+const campaignCoupon = async (tx: Tx, campaignId: string) =>
+  (await tx<CampaignCoupon[]>`select cp.code, cp.percent::float, cp.amount, cp.max_discount, cp.ends_at, s.name as service
+    from coupons cp left join service_catalog s on s.id = cp.service_id where cp.campaign_id = ${campaignId} and cp.is_active limit 1`)[0] ?? null;
+
+/** A client's message for one campaign day. `launch` is the first time this client hears about the offer, whatever the day. */
+async function sendCampaignMessage(tx: Tx, c: Omit<CampaignRow, "reminder_days" | "require_approval" | "audience">, clientId: string, day: number, coupon: CampaignCoupon | null, launch = false) {
   const left = c.duration_days - day + 1;
-  const title = day === 1 ? c.title : left <= 2 ? `${left === 1 ? "Last day" : "2 days left"}: ${c.title}` : `Reminder: ${c.title}`;
-  const body = `${c.message}${code ? ` Use code ${code}.` : ""}`;
+  const urgency = left <= 1 ? "Last day" : left === 2 ? "2 days left" : null;
+  const title = launch ? (urgency ? `New offer, ${urgency.toLowerCase()}: ${c.title}` : `New offer: ${c.title}`)
+    : day === 1 ? c.title : urgency ? `${urgency}: ${c.title}` : `Reminder: ${c.title}`;
+  const body = coupon ? `${c.message} ${describeOffer(coupon)}` : c.message;
   if (c.channels.includes("portal") || c.channels.includes("push")) {
-    const users = await tx<{ id: string }[]>`select id from users where client_id = ${clientId} and role = 'client' and disabled_at is null`;
-    if (users.length) await tx`insert into notifications ${tx(users.map((u) => ({ user_id: u.id, type: "offer", title, body, link: "/portal/offers",
-      push_state: c.channels.includes("push") ? "pending" : "none" })))}`;
+    await notifyClients(tx, [clientId], { type: "offer", title, body, link: "/portal/offers", push: c.channels.includes("push") });
   }
   if (c.channels.includes("email")) {
     const [cl] = await tx<{ email: string; owner_name: string }[]>`select email, owner_name from client_profiles where id = ${clientId}`;
@@ -687,14 +752,51 @@ async function sendCampaignMessage(tx: Tx, c: { id: string; title: string; messa
   }
 }
 
-/** Daily: send due campaign reminders (within the weekly limit), end finished campaigns. Idempotent per (campaign, client, day). */
+/**
+ * Today's messages for one active campaign. Every recipient hears about the offer once as soon as possible (the launch
+ * message: on day 1, or the first run after they joined or after a missed run), then gets reminders on the reminder days
+ * within the weekly limit. Opted-out clients get nothing. Idempotent per (campaign, client, day).
+ */
+async function processCampaign(tx: Tx, c: CampaignRow, s: GrowthSettings, now: Date) {
+  const out = { sent: 0, skipped: 0, queued: 0 };
+  const day = daysBetween(c.starts_on, istToday(now)) + 1;
+  if (day < 1 || day > c.duration_days) return out;
+  const coupon = await campaignCoupon(tx, c.id);
+  // Clients who joined (or became eligible) after the campaign was created get the offer too.
+  const [cp] = await tx<{ id: string }[]>`select id from coupons where campaign_id = ${c.id} and is_active limit 1`;
+  const people = cp ? await audienceClients(tx, c.audience) : [];
+  if (people.length) await tx`insert into campaign_recipients ${tx(people.map((p) => ({ campaign_id: c.id, client_id: p.id, coupon_id: cp.id })))} on conflict do nothing`;
+  const reminderDay = c.reminder_days.includes(day);
+  const recips = await tx<{ client_id: string; offers_opt_out: boolean; recent: number; told: boolean }[]>`
+    select r.client_id, cl.offers_opt_out,
+      (select count(*)::int from campaign_messages m where m.client_id = r.client_id and m.status = 'sent' and m.created_at > ${now}::timestamptz - interval '7 days') as recent,
+      exists (select 1 from campaign_messages m where m.campaign_id = r.campaign_id and m.client_id = r.client_id) as told
+    from campaign_recipients r join client_profiles cl on cl.id = r.client_id where r.campaign_id = ${c.id} and r.status = 'active'`;
+  for (const r of recips) {
+    const launch = !r.told;
+    if (!launch && !reminderDay) continue;
+    // A new offer is always announced once; only the reminders count against the weekly limit.
+    const capped = !launch && r.recent >= s.offer_messages_per_week;
+    const status = r.offers_opt_out || capped ? "skipped" : c.require_approval || s.approve_messages ? "pending_approval" : "sent";
+    const reason = r.offers_opt_out ? "opted out" : capped ? "weekly limit reached" : launch ? "launch" : null;
+    const [m] = await tx<{ id: string }[]>`insert into campaign_messages (campaign_id, client_id, day, status, reason) values (${c.id}, ${r.client_id}, ${day}, ${status}, ${reason})
+      on conflict do nothing returning id`;
+    if (!m) continue;
+    if (status === "sent") { await sendCampaignMessage(tx, c, r.client_id, day, coupon, launch && day > 1); out.sent++; }
+    else if (status === "pending_approval") out.queued++;
+    else out.skipped++;
+  }
+  return out;
+}
+
+/** Daily: send due campaign messages (launches and reminders), end finished campaigns. Idempotent per (campaign, client, day). */
 export async function runCampaigns(now = new Date()) {
   const s = await getGrowthSettings();
   const today = istToday(now);
   return withDb(SYSTEM, async (tx) => {
     let sent = 0, skipped = 0, queued = 0, ended = 0;
-    const camps = await tx<{ id: string; title: string; message: string; channels: string[]; duration_days: number; starts_on: string; reminder_days: number[]; require_approval: boolean }[]>`
-      select id, title, message, channels, duration_days, starts_on::text, reminder_days, require_approval from offer_campaigns where status = 'active' and starts_on <= ${today}`;
+    const camps = await tx<CampaignRow[]>`
+      select id, title, message, channels, duration_days, starts_on::text, reminder_days, require_approval, audience from offer_campaigns where status = 'active' and starts_on <= ${today}`;
     for (const c of camps) {
       const day = daysBetween(c.starts_on, today) + 1;
       if (day > c.duration_days) {
@@ -704,26 +806,64 @@ export async function runCampaigns(now = new Date()) {
         ended++;
         continue;
       }
-      if (!s.enabled || !c.reminder_days.includes(day)) continue;
-      const [cp] = await tx<{ code: string }[]>`select code from coupons where campaign_id = ${c.id} and is_active limit 1`;
-      const recips = await tx<{ client_id: string; offers_opt_out: boolean; recent: number }[]>`
-        select r.client_id, cl.offers_opt_out,
-          (select count(*)::int from campaign_messages m where m.client_id = r.client_id and m.status = 'sent' and m.created_at > ${now}::timestamptz - interval '7 days') as recent
-        from campaign_recipients r join client_profiles cl on cl.id = r.client_id where r.campaign_id = ${c.id} and r.status = 'active'`;
-      for (const r of recips) {
-        const status = r.offers_opt_out ? "skipped" : r.recent >= s.offer_messages_per_week ? "skipped" : c.require_approval || s.approve_messages ? "pending_approval" : "sent";
-        const reason = r.offers_opt_out ? "opted out" : r.recent >= s.offer_messages_per_week ? "weekly limit reached" : null;
-        const [m] = await tx<{ id: string }[]>`insert into campaign_messages (campaign_id, client_id, day, status, reason) values (${c.id}, ${r.client_id}, ${day}, ${status}, ${reason})
-          on conflict do nothing returning id`;
-        if (!m) continue;
-        if (status === "sent") { await sendCampaignMessage(tx, c, r.client_id, day, cp?.code ?? null); sent++; }
-        else if (status === "pending_approval") queued++;
-        else skipped++;
-      }
-      if (queued) await notifyAdmins(tx, null, { type: "offer_approval", link: "/admin/growth-engine/campaigns", title: `${queued} offer messages are waiting for your approval` });
+      if (!s.enabled) continue;
+      const r = await processCampaign(tx, c, s, now);
+      sent += r.sent; skipped += r.skipped; queued += r.queued;
     }
+    if (queued) await notifyAdmins(tx, null, { type: "offer_approval", link: "/admin/growth-engine/campaigns", title: `${queued} offer messages are waiting for your approval` });
     return { sent, skipped, queued, ended };
   });
+}
+
+// ---------------------------------------------------------------------------
+// Referral offer announcements (portal + phone, optional email)
+// ---------------------------------------------------------------------------
+/** What a client gets for referring, in one sentence, from the live settings. */
+export function referralOfferSummary(s: GrowthSettings) {
+  const [silver, gold, platinum] = s.tiers;
+  const friend = s.welcome.enabled ? ` The business you refer gets ${s.welcome.percent}% off their first project (up to ₹${s.welcome.max_discount.toLocaleString("en-IN")}).` : "";
+  return `Refer a business and earn ${silver.percent}% of what they pay back as Infinity Credits (${gold.name} ${gold.percent}%, ${platinum.name} ${platinum.percent}%).${friend}`;
+}
+
+const announceSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+  message: z.string().trim().max(1000).optional().default(""),
+  audience: z.enum(["clients", "gold_platinum"]).default("clients"),
+  email: z.boolean().default(false),
+});
+
+async function broadcastReferralOffer(tx: Tx, d: z.infer<typeof announceSchema>, s: GrowthSettings) {
+  const people = await audienceClients(tx, d.audience);
+  const body = [d.message, referralOfferSummary(s)].filter(Boolean).join(" ");
+  const n = await notifyClients(tx, people.map((p) => p.id), { type: "referral_offer", title: d.title, body, link: "/portal/referrals" });
+  if (d.email && people.length) {
+    const rows = await tx<{ email: string; owner_name: string }[]>`select email, owner_name from client_profiles where id = any(${people.map((p) => p.id)}::uuid[]) and email is not null`;
+    for (const cl of rows) {
+      const text = `Hi ${cl.owner_name.split(" ")[0]},\n\n${body}\n\nShare your referral link: ${appUrl()}/portal/referrals\n\nDon't want offer emails? Turn them off here: ${appUrl()}/portal/offers#preferences\n\n${company().name}`;
+      void sendEmail({ to: cl.email, subject: d.title, text, purpose: "referral_offer" }).catch(() => undefined);
+    }
+  }
+  return n;
+}
+
+/** Admin: tell clients about a referral offer right now. Opted-out, revoked and sample clients are never messaged. */
+export async function announceReferralOffer(actor: Actor, input: unknown) {
+  assertAdmin(actor);
+  const d = parse(announceSchema, input);
+  const s = await getGrowthSettings();
+  if (!s.enabled) throw new AppError("Turn the growth engine on first.");
+  return withDb(actor, async (tx) => {
+    const n = await broadcastReferralOffer(tx, d, s);
+    await audit(tx, actor, "referral_offer.announced", "settings", "growth_engine", null, { title: d.title, audience: d.audience, clients: n, email: d.email });
+    return n;
+  });
+}
+
+/** Referral offer announcements sent so far (newest first), from the audit log. */
+export async function listReferralAnnouncements(actor: Actor) {
+  assertAdmin(actor);
+  return withDb(actor, (tx) => tx<{ id: string; created_at: Date; data: { title?: string; clients?: number; audience?: string; auto?: boolean } }[]>`
+    select id::text, created_at, data from audit_logs where action = 'referral_offer.announced' order by created_at desc limit 10`);
 }
 
 /** Admin approves queued campaign messages for a day (sends them now). */
@@ -734,12 +874,12 @@ export async function approveCampaignMessages(actor: Actor, campaignId: string) 
     const [c] = await tx<{ id: string; title: string; message: string; channels: string[]; duration_days: number; starts_on: string; status: string }[]>`
       select id, title, message, channels, duration_days, starts_on::text, status from offer_campaigns where id = ${campaignId}`;
     if (!c || c.status !== "active") throw new AppError("This campaign isn't active.");
-    const [cp] = await tx<{ code: string }[]>`select code from coupons where campaign_id = ${c.id} and is_active limit 1`;
-    const due = await tx<{ id: string; client_id: string; day: number }[]>`
+    const coupon = await campaignCoupon(tx, c.id);
+    const due = await tx<{ id: string; client_id: string; day: number; reason: string | null }[]>`
       update campaign_messages m set status = 'sent' from campaign_recipients r
       where m.campaign_id = ${c.id} and m.status = 'pending_approval' and r.campaign_id = m.campaign_id and r.client_id = m.client_id and r.status = 'active'
-      returning m.id, m.client_id, m.day`;
-    for (const m of due) await sendCampaignMessage(tx, c, m.client_id, m.day, cp?.code ?? null);
+      returning m.id, m.client_id, m.day, m.reason`;
+    for (const m of due) await sendCampaignMessage(tx, c, m.client_id, m.day, coupon, m.reason === "launch" && m.day > 1);
     await audit(tx, actor, "campaign.messages_approved", "offer_campaign", c.id, null, { count: due.length });
     return due.length;
   });
@@ -780,7 +920,8 @@ export async function myOffers(actor: Actor) {
   });
 }
 
-const MESSAGE_TYPES = ["offer", "credits_pending", "credits_approved", "credits_redeem", "credits_unused", "credits_expiring", "tier_up", "referral_update", "referral_success", "reward_eligible"];
+const OFFER_TYPES = ["offer", "referral_offer"];
+const MESSAGE_TYPES = ["offer", "referral_offer", "credits_pending", "credits_approved", "credits_redeem", "credits_unused", "credits_expiring", "tier_up", "referral_update", "referral_success", "reward_eligible"];
 
 /** Offer & rewards inbox: the client's own growth notifications (newest first). */
 export async function myOfferMessages(actor: Actor, limit = 40) {
@@ -788,6 +929,22 @@ export async function myOfferMessages(actor: Actor, limit = 40) {
   return withDb(actor, (tx) => tx<{ id: string; type: string; title: string; body: string | null; link: string | null; read_at: Date | null; created_at: Date }[]>`
     select id, type, title, body, link, read_at, created_at from notifications where user_id = ${actor.userId} and type = any(${MESSAGE_TYPES}::text[])
     order by created_at desc limit ${limit}`);
+}
+
+/** The client has seen their offers: clear the "new offer" badge and banner. */
+export async function markOffersSeen(actor: Actor, only?: "referral_offer") {
+  clientOnly(actor);
+  const types = only ? [only] : OFFER_TYPES;
+  await withDb(actor, (tx) => tx`update notifications set read_at = now() where user_id = ${actor.userId} and read_at is null and type = any(${types}::text[])`);
+}
+
+/** Unread offer and referral-offer notifications, for the portal's badge and banner. */
+export async function unreadOffers(actor: Actor) {
+  if (actor.role !== "client") return { count: 0, latest: null };
+  const rows = await withDb(actor, (tx) => tx<{ id: string; type: string; title: string; body: string | null; link: string | null; n: number }[]>`
+    select id, type, title, body, link, count(*) over ()::int as n from notifications
+    where user_id = ${actor.userId} and read_at is null and type = any(${OFFER_TYPES}::text[]) order by created_at desc limit 1`);
+  return { count: rows[0]?.n ?? 0, latest: rows[0] ? { id: rows[0].id, type: rows[0].type, title: rows[0].title, body: rows[0].body, link: rows[0].link ?? "/portal/offers" } : null };
 }
 
 /** True when a signing-in client should land on the offers page first. */
