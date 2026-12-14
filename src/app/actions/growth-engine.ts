@@ -59,7 +59,7 @@ export async function adjustCreditsAction(_: ActionState, fd: FormData) {
 export async function createCouponAction(_: ActionState, fd: FormData) {
   return run("admin", async (a) => {
     const r = await GE.createCoupon(a, { ...form(fd), notify: checkbox(fd, "notify") });
-    return `Coupon ${r.code} created${r.notified ? ` and ${r.notified} client${r.notified === 1 ? "" : "s"} notified` : ""}.`;
+    return `Coupon ${r.code} created${r.notified ? ` and ${r.notified} client${r.notified === 1 ? "" : "s"} notified` : ""}. Text it to clients from Text offers.`;
   });
 }
 export async function setCouponActiveAction(id: string, active: boolean, _: ActionState) {
@@ -77,7 +77,7 @@ export async function createCampaignAction(_: ActionState, fd: FormData) {
     const r = await GE.createCampaign(a, { ...f, require_approval: checkbox(fd, "require_approval"),
       reminder_days: fd.getAll("reminder_days[]").map(String), channels: fd.getAll("channels[]").map(String) });
     const now = r.announced ? ` ${r.announced} notified now.` : r.queued ? ` ${r.queued} messages are waiting for your approval.` : "";
-    return `Campaign created for ${r.recipients} client${r.recipients === 1 ? "" : "s"} with code ${r.code}.${now}`;
+    return `Campaign created for ${r.recipients} client${r.recipients === 1 ? "" : "s"} with code ${r.code}.${now} Text it to clients from Text offers.`;
   });
 }
 export async function cancelCampaignAction(id: string, _: ActionState) {
@@ -92,9 +92,15 @@ export async function sendTestPushAction(_: ActionState) {
 export async function announceReferralOfferAction(_: ActionState, fd: FormData) {
   return run("admin", async (a) => {
     const n = await GE.announceReferralOffer(a, { ...form(fd), email: checkbox(fd, "email") });
-    return n ? `Referral offer sent to ${n} client${n === 1 ? "" : "s"}.` : "No clients to notify (everyone eligible has opted out of offers).";
+    return `${n ? `Shown to ${n} client${n === 1 ? "" : "s"} in the portal.` : "Saved."} Now text it to clients from Text offers.`;
   });
 }
 export async function markOffersSeenAction() {
   return run("client", async (a) => { await GE.markOffersSeen(a); });
+}
+export async function markSmsSentAction(key: string, clientId: string, sent: boolean) {
+  return run("admin", async (a) => { await GE.markSmsSent(a, key, clientId, sent); });
+}
+export async function smsOptOutAction(clientId: string) {
+  return run("admin", async (a) => { await GE.smsOptOut(a, clientId); return "Marked as opted out. They won't get offers again."; });
 }

@@ -82,7 +82,8 @@ export async function saveGrowthSettings(actor: Actor, input: unknown) {
     const after = await getGrowthSettings(tx);
     if (!after.enabled || !referralOfferImproved(before, after)) return 0;
     const n = await broadcastReferralOffer(tx, { title: "Referral rewards just went up", message: "", audience: "clients", email: false }, after);
-    await audit(tx, actor, "referral_offer.announced", "settings", "growth_engine", null, { title: "Referral rewards just went up", audience: "clients", clients: n, auto: true });
+    await audit(tx, actor, "referral_offer.announced", "settings", "growth_engine", null, { title: "Referral rewards just went up", message: "", audience: "clients", clients: n, auto: true });
+    await smsReady(tx, actor, "Referral rewards just went up");
     return n;
   });
 }
@@ -610,6 +611,7 @@ export async function createCoupon(actor: Actor, input: unknown) {
         notified = await notifyClients(tx, people.map((p) => p.id), { type: "offer", title: `New offer: ${d.name}`, body: `${terms}${min}`, link: "/portal/offers" });
       }
     }
+    if (d.audience !== "prospects") await smsReady(tx, actor, d.name);
     await audit(tx, actor, "coupon.created", "coupon", c.id, null, { code, kind: d.kind, notified });
     return { code, notified };
   });
@@ -672,8 +674,11 @@ const campaignSchema = z.object({
   service_id: z.string().optional().transform((v) => v || null),
 });
 
-async function audienceClients(tx: Tx, audience: string) {
-  const base = tx`c.portal_access_revoked_at is null and not c.offers_opt_out and not c.is_sample
+/** Clients an offer goes to. `sms`: anyone with a phone number (finished projects included); otherwise clients with portal access. */
+async function audienceClients(tx: Tx, audience: string, sms = false) {
+  const base = sms
+    ? tx`not c.offers_opt_out and not c.is_sample and length(regexp_replace(coalesce(c.phone, ''), '[^0-9]', '', 'g')) >= 10`
+    : tx`c.portal_access_revoked_at is null and not c.offers_opt_out and not c.is_sample
     and exists (select 1 from users u where u.client_id = c.id and u.role = 'client' and u.disabled_at is null)`;
   if (audience === "gold_platinum") return tx<{ id: string }[]>`select c.id from client_profiles c where ${base} and c.growth_tier in ('gold', 'platinum')`;
   if (audience === "website_without_seo") return tx<{ id: string }[]>`select c.id from client_profiles c where ${base}
@@ -709,6 +714,7 @@ export async function createCampaign(actor: Actor, input: unknown) {
       announced = r.sent; queued = r.queued;
       if (queued) await notifyAdmins(tx, actor, { type: "offer_approval", link: "/admin/growth-engine/campaigns", title: `${queued} offer messages are waiting for your approval` });
     }
+    if (d.starts_on <= istToday()) await smsReady(tx, actor, d.title);
     await audit(tx, actor, "campaign.created", "offer_campaign", c.id, null, { audience: d.audience, recipients: people.length, code, announced });
     return { id: c.id, recipients: people.length, code, announced, queued };
   });
@@ -807,6 +813,11 @@ export async function runCampaigns(now = new Date()) {
         continue;
       }
       if (!s.enabled) continue;
+      // A campaign scheduled for later starts today: remind admins to text it (once; day 1 runs once).
+      if (day === 1) {
+        const [{ n }] = await tx<{ n: number }[]>`select count(*)::int as n from campaign_messages where campaign_id = ${c.id}`;
+        if (n === 0) await smsReady(tx, null, c.title);
+      }
       const r = await processCampaign(tx, c, s, now);
       sent += r.sent; skipped += r.skipped; queued += r.queued;
     }
@@ -854,7 +865,8 @@ export async function announceReferralOffer(actor: Actor, input: unknown) {
   if (!s.enabled) throw new AppError("Turn the growth engine on first.");
   return withDb(actor, async (tx) => {
     const n = await broadcastReferralOffer(tx, d, s);
-    await audit(tx, actor, "referral_offer.announced", "settings", "growth_engine", null, { title: d.title, audience: d.audience, clients: n, email: d.email });
+    await audit(tx, actor, "referral_offer.announced", "settings", "growth_engine", null, { title: d.title, message: d.message, audience: d.audience, clients: n, email: d.email });
+    await smsReady(tx, actor, d.title);
     return n;
   });
 }
@@ -864,6 +876,114 @@ export async function listReferralAnnouncements(actor: Actor) {
   assertAdmin(actor);
   return withDb(actor, (tx) => tx<{ id: string; created_at: Date; data: { title?: string; clients?: number; audience?: string; auto?: boolean } }[]>`
     select id::text, created_at, data from audit_logs where action = 'referral_offer.announced' order by created_at desc limit 10`);
+}
+
+// ---------------------------------------------------------------------------
+// Offers by SMS, sent from the admin's own phone (no gateway, no cost)
+// ---------------------------------------------------------------------------
+export type SmsRecipient = { client_id: string; business_name: string; owner_name: string; phone: string; text: string; sent_at: Date | null };
+export type SmsOffer = { key: string; kind: "campaign" | "coupon" | "referral"; title: string; ends_at: Date | null; recipients: SmsRecipient[] };
+
+const SMS_KEY = /^(camp|coupon|ref):[0-9a-z-]{1,40}$/;
+const STOP = "Reply STOP to stop offer messages.";
+
+/** Tell every admin (portal + phone) that a new offer is waiting to be texted to clients. */
+async function smsReady(tx: Tx, _actor: Actor | null, title: string) {
+  // Includes the admin who created the offer: the reminder is meant to reach their phone.
+  await notifyAdmins(tx, null, { type: "offer_sms", link: "/admin/growth-engine/sms", title: `Text “${title.slice(0, 80)}” to your clients`, body: "Open Text offers on your phone and tap Send SMS for each client." });
+}
+
+/** Every live offer with the clients who should get it by SMS, the ready-to-send text, and who has been texted already. */
+export async function smsOutbox(actor: Actor): Promise<SmsOffer[]> {
+  assertAdmin(actor);
+  const s = await getGrowthSettings();
+  if (!s.enabled) return [];
+  return withDb(actor, async (tx) => {
+    const firm = company().name;
+    const first = (n: string) => n.trim().split(/\s+/)[0] || "there";
+    const offers: { key: string; kind: SmsOffer["kind"]; title: string; ends_at: Date | null; ids: string[]; text: (c: { owner_name: string; client_id: string }, link: string | null) => string }[] = [];
+
+    const camps = await tx<{ id: string; title: string; message: string; audience: string }[]>`
+      select id, title, message, audience from offer_campaigns where status = 'active' and starts_on <= ${istToday()} order by starts_on desc`;
+    for (const c of camps) {
+      const cp = await campaignCoupon(tx, c.id);
+      if (!cp) continue;
+      const redeemed = new Set((await tx<{ client_id: string }[]>`select client_id from campaign_recipients where campaign_id = ${c.id} and status <> 'active'`).map((r) => r.client_id));
+      const ids = (await audienceClients(tx, c.audience, true)).map((p) => p.id).filter((id) => !redeemed.has(id));
+      offers.push({ key: `camp:${c.id}`, kind: "campaign", title: c.title, ends_at: cp.ends_at, ids,
+        text: (r) => `Hi ${first(r.owner_name)}, ${c.title} from ${firm}: ${c.message} ${describeOffer(cp)} ${STOP}` });
+    }
+
+    const coupons = await tx<{ id: string; name: string; audience: string; client_id: string | null; code: string; percent: number | null; amount: number | null; max_discount: number | null; min_purchase: number; ends_at: Date | null; service: string | null }[]>`
+      select c.id, c.name, c.audience, c.client_id, c.code, c.percent::float, c.amount, c.max_discount, c.min_purchase, c.ends_at, s.name as service
+      from coupons c left join service_catalog s on s.id = c.service_id
+      where c.is_active and c.campaign_id is null and c.kind <> 'welcome' and c.audience in ('everyone', 'clients', 'single_client')
+        and c.starts_at <= now() and (c.ends_at is null or c.ends_at > now()) and (c.max_uses is null or c.max_uses > (select count(*) from coupon_redemptions r where r.coupon_id = c.id))
+      order by c.created_at desc limit 20`;
+    const everyone = coupons.length ? (await audienceClients(tx, "clients", true)).map((p) => p.id) : [];
+    for (const c of coupons) {
+      const ids = c.audience === "single_client" ? everyone.filter((id) => id === c.client_id) : everyone;
+      const min = c.min_purchase > 0 ? ` On purchases of ₹${c.min_purchase.toLocaleString("en-IN")} or more.` : "";
+      offers.push({ key: `coupon:${c.id}`, kind: "coupon", title: c.name, ends_at: c.ends_at, ids,
+        text: (r) => `Hi ${first(r.owner_name)}, a new offer from ${firm}: ${c.name}. ${describeOffer(c)}${min} ${STOP}` });
+    }
+
+    const refs = await tx<{ id: string; data: { title?: string; message?: string; audience?: string } }[]>`
+      select id::text, data from audit_logs where action = 'referral_offer.announced' and created_at > now() - interval '30 days' order by created_at desc limit 5`;
+    for (const a of refs) {
+      const ids = (await audienceClients(tx, a.data.audience === "gold_platinum" ? "gold_platinum" : "clients", true)).map((p) => p.id);
+      const body = [a.data.message, referralOfferSummary(s)].filter(Boolean).join(" ");
+      const title = a.data.title ?? "Referral offer";
+      offers.push({ key: `ref:${a.id}`, kind: "referral", title, ends_at: null, ids,
+        text: (r, link) => `Hi ${first(r.owner_name)}, ${title} from ${firm}. ${body}${link ? ` Your personal referral link to share: ${link}` : ""} ${STOP}` });
+    }
+
+    const all = [...new Set(offers.flatMap((o) => o.ids))];
+    if (!all.length) return offers.map((o) => ({ key: o.key, kind: o.kind, title: o.title, ends_at: o.ends_at, recipients: [] }));
+    const people = await tx<{ client_id: string; business_name: string; owner_name: string; phone: string; link: string | null }[]>`
+      select c.id as client_id, c.business_name, c.owner_name, c.phone,
+        (select l.token from referral_links l where l.client_id = c.id and l.status = 'active' and (l.expires_at is null or l.expires_at > now())) as link
+      from client_profiles c where c.id = any(${all}::uuid[]) order by c.business_name`;
+    const sent = await tx<{ dedupe_key: string; created_at: Date }[]>`select dedupe_key, created_at from follow_up_log where kind = 'offer_sms' and client_id = any(${all}::uuid[])`;
+    const sentAt = new Map(sent.map((r) => [r.dedupe_key, r.created_at]));
+    return offers.map((o) => {
+      const ids = new Set(o.ids);
+      const recipients = people.filter((p) => ids.has(p.client_id)).map((p) => ({
+        client_id: p.client_id, business_name: p.business_name, owner_name: p.owner_name, phone: p.phone,
+        text: o.text(p, p.link ? `${appUrl()}/r/${p.link}` : null), sent_at: sentAt.get(`sms:${o.key}:${p.client_id}`) ?? null,
+      }));
+      recipients.sort((a, b) => Number(!!a.sent_at) - Number(!!b.sent_at));
+      return { key: o.key, kind: o.kind, title: o.title, ends_at: o.ends_at, recipients };
+    });
+  });
+}
+
+/** How many SMS are still to be sent (admin menu badge). */
+export async function smsPendingCount(actor: Actor) {
+  const out = await smsOutbox(actor);
+  return out.reduce((n, o) => n + o.recipients.filter((r) => !r.sent_at).length, 0);
+}
+
+/** Record (or undo) that the admin texted this offer to this client. */
+export async function markSmsSent(actor: Actor, key: string, clientId: string, sent: boolean) {
+  assertAdmin(actor);
+  if (!SMS_KEY.test(key) || !isUuid(clientId)) throw notFound();
+  const dedupe = `sms:${key}:${clientId}`;
+  await withDb(actor, async (tx) => {
+    if (sent) await tx`insert into follow_up_log ${tx({ dedupe_key: dedupe, kind: "offer_sms", client_id: clientId, status: "sent", detail: key })} on conflict (dedupe_key) do nothing`;
+    else await tx`delete from follow_up_log where dedupe_key = ${dedupe}`;
+  });
+}
+
+/** The client replied STOP: no more offers by any channel. */
+export async function smsOptOut(actor: Actor, clientId: string) {
+  assertAdmin(actor);
+  if (!isUuid(clientId)) throw notFound();
+  await withDb(actor, async (tx) => {
+    await tx`update client_profiles set offers_opt_out = true where id = ${clientId}`;
+    await tx`update campaign_recipients set status = 'opted_out' where client_id = ${clientId} and status = 'active'`;
+    await audit(tx, actor, "client.offers_opted_out", "client", clientId, null, { via: "sms_stop" });
+  });
 }
 
 /** Admin approves queued campaign messages for a day (sends them now). */

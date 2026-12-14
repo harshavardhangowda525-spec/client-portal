@@ -149,6 +149,13 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 18px 0; }
 .offer-banner-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .offer-banner-body { color: var(--text-2); }
 @media (max-width: 640px) { .offer-banner-body { display: none; } }
+.sms-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.sms-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--border); }
+.sms-row:first-child { border-top: 0; }
+.sms-row.done { opacity: .6; }
+.sms-row details summary { cursor: pointer; margin-top: 2px; }
+.sms-text { margin: 6px 0 0; white-space: pre-wrap; color: var(--text-2); }
+@media (max-width: 640px) { .sms-row > .row { width: 100%; } .sms-row > .row .btn-primary { flex: 1; justify-content: center; } }
 .rec-dot { width: 10px; height: 10px; border-radius: 99px; background: #ef4444; box-shadow: 0 0 0 0 rgba(239,68,68,.6); animation: rec-pulse 1.4s infinite; }
 @keyframes rec-pulse { 0% { box-shadow: 0 0 0 0 rgba(239,68,68,.6); } 70% { box-shadow: 0 0 0 10px rgba(239,68,68,0); } 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0); } }
 .chat { display: flex; flex-direction: column; gap: 10px; }

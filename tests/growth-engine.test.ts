@@ -315,4 +315,40 @@ describe("Public landing and consultant", () => {
     for (let i = 1; i < 20; i++) await publicConsult(link.token, msg, ip);
     await expect(publicConsult(link.token, msg, ip)).rejects.toThrow(/limit/);
   });
+
+  it("every live offer is listed for texting from the admin's phone, with the ready-made SMS, and STOP opts the client out", async () => {
+    const a = await makeClientWithProject(admin, "SmsA");
+    const link = await RF.getOrCreateLink(a.client);
+    const name = uniq("SMS deal");
+    const { code } = await GE.createCoupon(admin, { name, kind: "loyalty", discount_type: "percent", value: 10, audience: "clients", notify: false });
+    const title = uniq("Refer by SMS");
+    await GE.announceReferralOffer(admin, { title, message: "Know a shop that needs a website?" });
+    const find = async (t: string) => (await GE.smsOutbox(admin)).find((o) => o.title === t)!;
+    const coupon = await find(name);
+    const mine = coupon.recipients.find((r) => r.client_id === a.clientId)!;
+    expect(mine.phone).toBe("9876543210");
+    expect(mine.text).toMatch(/^Hi SmsA, a new offer from .+: /);
+    expect(mine.text).toContain(`10% off. Use code ${code}.`);
+    expect(mine.text).toContain("Reply STOP");
+    expect(mine.sent_at).toBeNull();
+    const ref = (await find(title)).recipients.find((r) => r.client_id === a.clientId)!;
+    expect(ref.text).toContain(`/r/${link.token}`);
+    expect(ref.text).toContain("Know a shop that needs a website?");
+
+    const before = await GE.smsPendingCount(admin);
+    await GE.markSmsSent(admin, coupon.key, a.clientId, true);
+    await GE.markSmsSent(admin, coupon.key, a.clientId, true);
+    expect((await find(name)).recipients.find((r) => r.client_id === a.clientId)!.sent_at).not.toBeNull();
+    expect(await GE.smsPendingCount(admin)).toBe(before - 1);
+    await GE.markSmsSent(admin, coupon.key, a.clientId, false);
+    expect((await find(name)).recipients.find((r) => r.client_id === a.clientId)!.sent_at).toBeNull();
+    await expect(GE.markSmsSent(admin, "bogus", a.clientId, true)).rejects.toThrow();
+    await expect(GE.smsOutbox(a.client)).rejects.toThrow();
+
+    const [note] = await rawSystem((tx) => tx<{ n: number }[]>`select count(*)::int as n from notifications n join users u on u.id = n.user_id where u.role = 'admin' and n.type = 'offer_sms' and n.title like ${`%${name}%`}`);
+    expect(note.n).toBeGreaterThan(0);
+
+    await GE.smsOptOut(admin, a.clientId);
+    expect((await find(name)).recipients.some((r) => r.client_id === a.clientId)).toBe(false);
+  });
 });
