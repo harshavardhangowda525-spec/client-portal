@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { requireAdmin } from "@/lib/session";
-import { getGrowthSettings, listCampaigns, listCoupons, clientOptions, draftInvoices } from "@/server/growth-engine";
+import { getGrowthSettings, listCampaigns, listCoupons, clientOptions, draftInvoices, listReferralAnnouncements, referralOfferSummary } from "@/server/growth-engine";
 import { listServices } from "@/server/marketplace";
 import { Badge, Panel } from "@/components/ui";
 import { ActionForm, ActionButton, Submit } from "@/components/forms";
 import { ReminderDays } from "@/components/growth/reminder-days";
-import { createCampaignAction, cancelCampaignAction, approveCampaignMessagesAction, createCouponAction, setCouponActiveAction, applyCouponAction, saveGrowthSettingsAction } from "@/app/actions/growth-engine";
+import { createCampaignAction, announceReferralOfferAction, cancelCampaignAction, approveCampaignMessagesAction, createCouponAction, setCouponActiveAction, applyCouponAction, saveGrowthSettingsAction } from "@/app/actions/growth-engine";
 import { fmtDate } from "@/lib/format";
 import { istToday } from "@/lib/dates";
 
@@ -17,12 +17,30 @@ const off = (c: { percent: number | null; amount: number | null }) => (c.percent
 
 export default async function CampaignsPage() {
   const actor = await requireAdmin();
-  const [s, camps, coupons, clients, services, drafts] = await Promise.all([getGrowthSettings(), listCampaigns(actor), listCoupons(actor), clientOptions(actor), listServices(actor), draftInvoices(actor)]);
+  const [s, camps, coupons, clients, services, drafts, announced] = await Promise.all([getGrowthSettings(), listCampaigns(actor), listCoupons(actor), clientOptions(actor), listServices(actor), draftInvoices(actor), listReferralAnnouncements(actor)]);
   return (
     <div className="ge">
       <header className="ge-head">
         <div><Link href="/admin/growth-engine" className="small faint">← Command Centre</Link><h1 className="ge-title" style={{ fontSize: "clamp(26px,3.2vw,40px)" }}>Campaigns, coupons &amp; tiers</h1></div>
       </header>
+
+      <section className="ge-glass ge-card" aria-labelledby="ref-offer">
+          <h2 id="ref-offer" className="ge-hd" style={{ fontSize: 18 }}>Announce a referral offer</h2>
+          <p className="small muted" style={{ margin: 0 }}>Tell clients about your referral rewards now, as a portal notification and a phone notification. Your current terms are added automatically: “{referralOfferSummary(s)}”</p>
+          <ActionForm action={announceReferralOfferAction} toast resetOnSuccess className="form-grid">
+            <label className="field full"><span className="label">Title clients see</span><input name="title" className="input" required maxLength={120} placeholder="Refer a friend this month, earn credits" /></label>
+            <label className="field full"><span className="label">Message (optional)</span><textarea name="message" className="textarea" maxLength={1000} placeholder="Know a business that needs a website or app? Share your link." /></label>
+            <label className="field"><span className="label">Who gets it</span><select name="audience" className="select" defaultValue="clients">
+              <option value="clients">All active clients</option><option value="gold_platinum">Gold &amp; Platinum partners</option></select></label>
+            <label className="check" style={{ alignSelf: "end" }}><input type="checkbox" name="email" /> <span>Also email them</span></label>
+            <div className="form-actions full"><Submit>Send now</Submit></div>
+          </ActionForm>
+          <p className="tiny faint" style={{ margin: 0 }}>Clients who opted out of offers never get these. When you raise a tier&apos;s credit percentage or improve the welcome offer in the settings below, clients are told automatically.</p>
+          {announced.length > 0 && <ul className="ge-ledger">{announced.map((a) => (
+            <li key={a.id}><div className="grow"><div className="small" style={{ fontWeight: 600 }}>{a.data.title ?? "Referral offer"}</div>
+              <div className="tiny faint">{fmtDate(a.created_at)} · {a.data.clients ?? 0} client{a.data.clients === 1 ? "" : "s"}{a.data.auto ? " · automatic (rewards went up)" : ""}</div></div></li>
+          ))}</ul>}
+      </section>
 
       <div className="ge-grid-2">
         <section className="ge-glass ge-card" aria-labelledby="new-camp">
@@ -47,7 +65,7 @@ export default async function CampaignsPage() {
                 <label className="check"><input type="checkbox" name="channels[]" value="email" defaultChecked /> <span>Email</span></label>
               </div></fieldset>
             <label className="check full"><input type="checkbox" name="require_approval" defaultChecked={s.approve_messages} /> <span>I approve each day&apos;s messages before they go out</span></label>
-            <p className="tiny faint full" style={{ margin: 0 }}>A unique code is created and switches off automatically on the last day. Offers can&apos;t be combined; clients who opted out never receive messages. Limit: {s.offer_messages_per_week} offer messages per client per week. WhatsApp comes later.</p>
+            <p className="tiny faint full" style={{ margin: 0 }}>A unique code is created and switches off automatically on the last day. A campaign starting today is announced to every client straight away, and clients who join later hear about it on the next daily run. Offers can&apos;t be combined; clients who opted out never receive messages. Reminders are limited to {s.offer_messages_per_week} offer messages per client per week. WhatsApp comes later.</p>
             <div className="form-actions full"><Submit>Create campaign</Submit></div>
           </ActionForm>
         </section>
@@ -88,6 +106,7 @@ export default async function CampaignsPage() {
             <label className="field"><span className="label">Service (optional)</span><select name="service_id" className="select" defaultValue=""><option value="">Any</option>{services.filter((x) => x.is_active).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
             <label className="field"><span className="label">Ends on (optional)</span><input name="ends_on" type="date" className="input" min={istToday()} /></label>
             <label className="field"><span className="label">Total uses (optional)</span><input name="max_uses" type="number" min={1} className="input" /></label>
+            <label className="check full"><input type="checkbox" name="notify" defaultChecked /> <span>Notify the clients who can use it now (portal and phone; not for “New clients only”)</span></label>
             <div className="form-actions full"><Submit>Create coupon</Submit></div>
           </ActionForm>
           <hr style={{ border: 0, borderTop: "1px solid var(--ge-bd)", width: "100%" }} />

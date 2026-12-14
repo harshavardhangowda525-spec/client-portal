@@ -5,10 +5,11 @@ import { initials } from "./ui";
 import { Icon } from "./icons";
 import { logoutAction } from "@/app/actions/auth";
 import { getAdminShellSummary } from "@/server/dashboards";
+import { smsPendingCount } from "@/server/growth-engine";
 import type { Actor } from "@/lib/db";
 
 export async function AdminShell({ actor, children }: { actor: Actor; children: ReactNode }) {
-  const { unread, resolveCount } = await getAdminShellSummary(actor);
+  const [{ unread, resolveCount }, smsCount] = await Promise.all([getAdminShellSummary(actor), smsPendingCount(actor).catch(() => 0)]);
   return (
     <Shell
       groups={[
@@ -24,6 +25,7 @@ export async function AdminShell({ actor, children }: { actor: Actor; children: 
         { label: "Growth", items: [
           { href: "/admin/growth-engine", label: "Growth engine", icon: "sparkle", exact: true },
           { href: "/admin/growth-engine/campaigns", label: "Offers & credits setup", icon: "gift" },
+          { href: "/admin/growth-engine/sms", label: "Text offers", icon: "chat", count: smsCount },
           { href: "/admin/growth", label: "Revenue & growth", icon: "trend" },
           { href: "/admin/services", label: "Services & upgrades", icon: "store" },
           { href: "/admin/showcase", label: "Showcase", icon: "star" },

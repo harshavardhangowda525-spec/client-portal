@@ -4,11 +4,15 @@ import { initials } from "./ui";
 import { Icon } from "./icons";
 import { logoutAction } from "@/app/actions/auth";
 import { getClientShellSummary } from "@/server/dashboards";
+import { unreadOffers } from "@/server/growth-engine";
+import { OfferBanner } from "./growth/offer-banner";
 import type { Actor } from "@/lib/db";
 import Link from "next/link";
 
 export async function ClientShell({ actor, projectId, children }: { actor: Actor; projectId?: string; children: ReactNode }) {
-  const { projects, unreadNotes, unreadMsgs, awaitingProposals: awaiting } = await getClientShellSummary(actor, projectId);
+  const [{ projects, unreadNotes, unreadMsgs, awaitingProposals: awaiting }, offers] = await Promise.all([
+    getClientShellSummary(actor, projectId), unreadOffers(actor).catch(() => ({ count: 0, latest: null })),
+  ]);
   const pid = projectId ?? projects[0]?.id;
   const groups: NavGroup[] = [];
   if (pid) {
@@ -36,7 +40,7 @@ export async function ClientShell({ actor, projectId, children }: { actor: Actor
       { href: "/portal/services", label: "Services", icon: "store" },
       { href: "/portal/advisor", label: "AI advisor", icon: "sparkle" },
       { href: "/portal/meetings", label: "Meetings", icon: "calendar" },
-      { href: "/portal/offers", label: "Offers", icon: "gift" },
+      { href: "/portal/offers", label: "Offers", icon: "gift", count: offers.count },
       { href: "/portal/wallet", label: "Infinity Credits", icon: "wallet" },
       { href: "/portal/referrals", label: "Growth Partner", icon: "users" },
     ],
@@ -64,13 +68,13 @@ export async function ClientShell({ actor, projectId, children }: { actor: Actor
         { href: `/portal/${pid}/timeline`, label: "Progress", icon: "timeline" },
         { href: `/portal/${pid}/payments`, label: "Pay", icon: "wallet" },
         { href: `/portal/${pid}/messages`, label: "Messages", icon: "chat", count: unreadMsgs },
-        { href: "/portal/offers", label: "Offers", icon: "gift" },
+        { href: "/portal/offers", label: "Offers", icon: "gift", count: offers.count },
       ] : undefined}
       user={{ name: actor.name, sub: business || actor.email, initials: initials(actor.name) }}
       logout={viewing
         ? <a href="/portal/view-as/exit" className="btn btn-ghost btn-sm btn-block" style={{ justifyContent: "flex-start" }}><Icon name="logout" /> Exit client view</a>
         : <form action={logoutAction}><button className="btn btn-ghost btn-sm btn-block" style={{ justifyContent: "flex-start" }}><Icon name="logout" /> Sign out</button></form>}
-      banner={viewing ? (
+      banner={!viewing && offers.latest ? <OfferBanner offer={offers.latest} count={offers.count} /> : viewing ? (
         <div className="view-as-banner" role="status">
           <Icon name="eye" />
           <span>Viewing as <strong>{actor.name}</strong>{business ? ` (${business})` : ""}: read-only. Nothing you open here is saved or shown to the client.</span>

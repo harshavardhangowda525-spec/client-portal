@@ -1,6 +1,6 @@
 import { requireClient } from "@/lib/session";
 import { myReferrals } from "@/server/referrals";
-import { myGrowth, PIPELINE } from "@/server/growth-engine";
+import { myGrowth, PIPELINE, markOffersSeen } from "@/server/growth-engine";
 import { Aurora, CountUp, ProgressOrb } from "@/components/growth/motion";
 import Link from "next/link";
 import { myTestimonials } from "@/server/showcase";
@@ -19,6 +19,7 @@ export default async function MyReferrals() {
   const actor = await requireClient();
   const [g, testimonials] = await Promise.all([myGrowth(actor), myTestimonials(actor)]); // creates the link on first visit
   const r = await myReferrals(actor);
+  await markOffersSeen(actor, "referral_offer");
   const tierCls = g.tier.key === "silver" ? "silver" : g.tier.key === "platinum" ? "platinum" : "";
   return (
     <>
