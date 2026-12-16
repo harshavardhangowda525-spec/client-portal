@@ -136,3 +136,95 @@ export async function adminCount(): Promise<number> {
     return r.n;
   });
 }
+
+// ---------------------------------------------------------------------------
+// Forgot password: emailed, single-use reset links
+// ---------------------------------------------------------------------------
+export const RESET_TTL_MINUTES = 30;
+const RESETS_PER_EMAIL_PER_HOUR = 3;
+const RESETS_PER_IP_PER_HOUR = 10;
+
+/**
+ * Email a reset link if the address belongs to an active account. The caller always shows the same message,
+ * so this never reveals whether an email is registered. Returns whether a link was emailed (for tests and logs only).
+ */
+export async function requestPasswordReset(emailRaw: string, ip?: string | null): Promise<{ sent: boolean }> {
+  const email = String(emailRaw ?? "").trim().toLowerCase().slice(0, 320);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new AppError("Enter a valid email address.");
+  const token = randomToken();
+  const user = await withDb(SYSTEM, async (tx) => {
+    const [{ by_email }] = await tx<{ by_email: number }[]>`
+      select count(*)::int as by_email from password_resets where lower(email) = ${email} and created_at > now() - interval '1 hour'`;
+    const [{ by_ip }] = ip
+      ? await tx<{ by_ip: number }[]>`select count(*)::int as by_ip from password_resets where ip = ${ip} and created_at > now() - interval '1 hour'`
+      : [{ by_ip: 0 }];
+    if (by_email >= RESETS_PER_EMAIL_PER_HOUR || by_ip >= RESETS_PER_IP_PER_HOUR) {
+      throw new AppError("Too many reset requests. Please wait an hour and try again.", "rate_limited");
+    }
+    const [u] = await tx<{ id: string; name: string; email: string }[]>`
+      select u.id, u.name, u.email from users u
+      join user_credentials c on c.user_id = u.id
+      left join client_profiles cp on cp.id = u.client_id
+      where lower(u.email) = ${email} and u.disabled_at is null and cp.portal_access_revoked_at is null`;
+    if (!u) {
+      await tx`insert into password_resets (email, ip) values (${email}, ${ip ?? null})`;
+      return null;
+    }
+    // A new link replaces any earlier unused one.
+    await tx`update password_resets set used_at = now() where user_id = ${u.id} and used_at is null and token_hash is not null`;
+    await tx`insert into password_resets (email, user_id, token_hash, expires_at, ip)
+             values (${email}, ${u.id}, ${sha256(token)}, now() + make_interval(mins => ${RESET_TTL_MINUTES}), ${ip ?? null})`;
+    await audit(tx, null, "user.password_reset_requested", "user", u.id, null, { email }, ip);
+    return u;
+  });
+  if (!user) return { sent: false };
+  const { sendEmail } = await import("./delivery");
+  const { appUrl, company } = await import("@/lib/config");
+  const link = `${appUrl()}/reset-password/${token}`;
+  const r = await sendEmail({
+    to: user.email, purpose: "password_reset", subject: `Reset your ${company().name} portal password`,
+    text: `Hi ${user.name.split(" ")[0] || "there"},\n\nSomeone (hopefully you) asked to reset the password for your ${company().name} portal account.\n\nChoose a new password here (the link works once, for ${RESET_TTL_MINUTES} minutes):\n${link}\n\nIf you didn't ask for this, ignore this email: your password stays the same.\n\n${company().name}`,
+  });
+  if (r.status !== "sent") console.error("[password reset] email not sent:", r.status);
+  return { sent: r.status === "sent" };
+}
+
+/** Whether a reset link can still be used (for the reset page). */
+export async function inspectPasswordReset(token: string): Promise<{ valid: boolean; email?: string }> {
+  if (!token || token.length > 100) return { valid: false };
+  const [r] = await withDb(SYSTEM, (tx) => tx<{ email: string }[]>`
+    select u.email from password_resets r join users u on u.id = r.user_id
+    where r.token_hash = ${sha256(token)} and r.used_at is null and r.expires_at > now() and u.disabled_at is null`);
+  return r ? { valid: true, email: r.email } : { valid: false };
+}
+
+/** Set a new password from a reset link: single use, signs out every other session, then signs this browser in. */
+export async function resetPassword(token: string, password: string, ip?: string | null, ua?: string | null) {
+  const weak = validatePasswordStrength(password);
+  if (weak) throw new AppError(weak);
+  if (!token || token.length > 100) throw new AppError("This reset link is invalid.");
+  const hash = await hashPassword(password);
+  const user = await withDb(SYSTEM, async (tx) => {
+    const [r] = await tx<{ user_id: string; email: string; name: string }[]>`
+      update password_resets r set used_at = now()
+      from users u left join client_profiles cp on cp.id = u.client_id
+      where r.token_hash = ${sha256(token)} and r.used_at is null and r.expires_at > now()
+        and u.id = r.user_id and u.disabled_at is null and cp.portal_access_revoked_at is null
+      returning r.user_id, u.email, u.name`;
+    if (!r) throw new AppError("This reset link is invalid, has expired or has already been used. Please ask for a new one.");
+    await tx`update user_credentials set password_hash = ${hash}, updated_at = now() where user_id = ${r.user_id}`;
+    await tx`update password_resets set used_at = now() where user_id = ${r.user_id} and used_at is null`;
+    await tx`delete from sessions where user_id = ${r.user_id}`;
+    // Earlier failed sign-ins shouldn't keep the owner locked out after a reset.
+    await tx`delete from login_attempts where lower(email) = lower(${r.email}) and not success`;
+    await audit(tx, null, "user.password_reset", "user", r.user_id, null, { email: r.email }, ip);
+    return r;
+  });
+  const { sendEmail } = await import("./delivery");
+  const { company } = await import("@/lib/config");
+  void sendEmail({ to: user.email, purpose: "password_changed", subject: `Your ${company().name} portal password was changed`,
+    text: `Hi ${user.name.split(" ")[0] || "there"},\n\nYour portal password was just changed using a reset link, and all other devices were signed out.\n\nIf this wasn't you, reply to this email straight away.\n\n${company().name}` }).catch(() => undefined);
+  const s = await createSession(user.user_id, ip, ua);
+  const [{ role }] = await withDb(SYSTEM, (tx) => tx<{ role: Actor["role"] }[]>`select role from users where id = ${user.user_id}`);
+  return { ...s, role };
+}

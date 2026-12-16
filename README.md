@@ -19,6 +19,7 @@ A private client portal and admin dashboard for Infinity Web & Apps. Clients rev
 - **Authorization runs in two layers.** Service functions check the actor's role and project access. Every query also runs in a transaction that sets `app.role` / `app.user_id`, so Postgres RLS policies, forced even for the table owner, enforce the same rules. A client can only read rows for projects they are a member of. Drafts, internal updates, internal documents, internal notes, unconfirmed payments and proposal internal notes and provider costs are never visible to clients.
 - **Sessions:** a random 256-bit token is kept in an `httpOnly`, `SameSite=Lax` cookie and stored only as a SHA-256 hash. Sessions expire after 14 days and can be revoked. Revoking a client's portal access ends their sessions immediately.
 - **Logins** are rate-limited per email and per IP. Passwords are hashed with scrypt.
+- **Forgot password** (`/forgot-password`, linked from sign-in): emails a single-use reset link that works for 30 minutes (only its hash is stored). The page gives the same answer whether or not an email is registered. Requests are limited to 3 per email and 10 per IP an hour. A reset signs the account out everywhere, clears any sign-in lockout and emails a "password changed" notice. Needs SMTP. Migration `013_password_resets.sql`.
 - **Invitations** use single-use, expiring (7-day) random tokens, stored only as hashes. Resending issues a new link and invalidates the old one.
 - **Proposals:**
   - Accepting requires explicit confirmation of the scope, the one-time total and payment schedule, and recurring costs, plus a typed signature.
@@ -77,7 +78,7 @@ insert into schema_migrations (name) values ('002_proposals.sql');
 grant select, insert, update, delete on all tables in schema public to portal_app;
 grant usage, select on all sequences in schema public to portal_app;
 ```
-For later migrations, such as `003_client_archive.sql`, `004_maintenance.sql` through `009_referrals.sql`, repeat step 1 with that file, then record it the same way, for example `insert into schema_migrations (name) values ('003_client_archive.sql');`. Re-running the grants afterwards is harmless.
+For later migrations, such as `003_client_archive.sql`, `004_maintenance.sql` through `013_password_resets.sql`, repeat step 1 with that file, then record it the same way, for example `insert into schema_migrations (name) values ('003_client_archive.sql');`. Re-running the grants afterwards is harmless.
 
 Running `npm run db:migrate` as the database owner does the first step automatically. You still need the grants if the app connects as `portal_app`.
 

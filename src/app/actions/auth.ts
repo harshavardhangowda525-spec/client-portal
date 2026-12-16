@@ -1,7 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { login, logout as endSession, changePassword, createAdmin, adminCount, createSession } from "@/server/auth";
+import { login, logout as endSession, changePassword, createAdmin, adminCount, createSession, requestPasswordReset, resetPassword } from "@/server/auth";
 import { acceptInvitation } from "@/server/clients";
 import { AppError } from "@/lib/errors";
 import { clearSessionCookie, setSessionCookie, requestMeta, SESSION_COOKIE } from "@/lib/session";
@@ -85,4 +85,34 @@ export async function changePasswordAction(_: ActionState, fd: FormData): Promis
     await changePassword(actor, String(fd.get("current") ?? ""), String(fd.get("next") ?? ""));
     return "Password updated.";
   });
+}
+
+export async function forgotPasswordAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  try {
+    const { ip } = await requestMeta();
+    await requestPasswordReset(String(fd.get("email") ?? ""), ip);
+  } catch (e) {
+    if (e instanceof AppError) return { ok: false, error: e.message };
+    console.error("[forgot password]", e);
+    return { ok: false, error: "Something went wrong. Please try again." };
+  }
+  // Same answer whether or not the email has an account, so nobody can use this to find out who is registered.
+  return { ok: true, message: "If that email has a portal account, we've sent it a link to reset your password. It works for 30 minutes. Check your spam folder too." };
+}
+
+export async function resetPasswordAction(token: string, _: ActionState, fd: FormData): Promise<ActionState> {
+  const password = String(fd.get("password") ?? "");
+  if (password !== fd.get("confirm")) return { ok: false, error: "The passwords do not match." };
+  let role: string;
+  try {
+    const { ip, ua } = await requestMeta();
+    const s = await resetPassword(token, password, ip, ua);
+    await setSessionCookie(s.token, s.expires);
+    role = s.role;
+  } catch (e) {
+    if (e instanceof AppError) return { ok: false, error: e.message };
+    console.error("[reset password]", e);
+    return { ok: false, error: "Something went wrong. Please try again." };
+  }
+  redirect(role === "admin" ? "/admin" : "/portal");
 }
