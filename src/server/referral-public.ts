@@ -33,17 +33,26 @@ export async function landing(token: string, ip?: string | null) {
   const [v] = await withDb(SYSTEM, (tx) => tx<{ id: string }[]>`insert into referral_visits (link_id, visitor, visited_on) values (${link.id}, ${visitor}, ${istToday()})
     on conflict do nothing returning id`);
   if (v) await emit("referral.link.visited", `referral.link.visited:${v.id}`, { client_id: link.client_id }, { link_id: link.id });
-  const testimonials = await withDb(SYSTEM, (tx) => tx<{ comments: string; overall: number; owner_name: string; business_name: string }[]>`
-    select f.comments, f.overall, c.owner_name, c.business_name from project_feedback f join client_profiles c on c.id = f.client_id
-    where f.testimonial_consent and f.testimonial_approved and f.comments is not null and length(f.comments) > 10 order by f.created_at desc limit 6`);
   // The referrer's name is shown only when that client has turned it on; never any other detail.
   const [ref] = await withDb(SYSTEM, (tx) => tx<{ show: boolean; owner_name: string; business_name: string }[]>`
     select show_name_to_referrals as show, owner_name, business_name from client_profiles where id = ${link.client_id}`);
+  return { ...(await pageContent()), referrer: ref?.show ? { name: ref.owner_name.split(" ")[0], business: ref.business_name } : null };
+}
+
+/** The public enquiry page (/start): the same content without a referrer. Always on, even when the referral program is paused. */
+export async function startPage() {
+  return { ...(await pageContent()), referrer: null };
+}
+
+async function pageContent() {
+  const s = await getReferralSettings();
+  const testimonials = await withDb(SYSTEM, (tx) => tx<{ comments: string; overall: number; owner_name: string; business_name: string }[]>`
+    select f.comments, f.overall, c.owner_name, c.business_name from project_feedback f join client_profiles c on c.id = f.client_id
+    where f.testimonial_consent and f.testimonial_approved and f.comments is not null and length(f.comments) > 10 order by f.created_at desc limit 6`);
   const catalogue = await withDb(SYSTEM, (tx) => tx<{ slug: string; name: string; summary: string; category: string; icon: string; benefits: string[]; price_label: string | null }[]>`
     select slug, name, summary, category, icon, benefits, price_label from service_catalog where is_active order by position, name`);
   const g = await (await import("./growth-engine")).getGrowthSettings();
   return {
-    referrer: ref?.show ? { name: ref.owner_name.split(" ")[0], business: ref.business_name } : null,
     catalogue, welcome: g.enabled && g.welcome.enabled ? g.welcome : null,
     headline: s.landing_headline, intro: s.landing_intro, services: s.landing_services, problems: s.landing_problems, company: company().name,
     testimonials: testimonials.map((t) => ({ quote: t.comments.slice(0, 400), rating: t.overall, name: `${t.owner_name.split(" ")[0]}, ${t.business_name}` })),
@@ -60,62 +69,83 @@ const enquirySchema = z.object({
   consent: z.literal(true, { error: "Please agree to be contacted" }),
   website: z.string().max(0, "Spam check failed").optional().default(""),   // honeypot: real people leave it empty
   started_at: z.coerce.number().int(),
+  // Where the visitor came from (?src=instagram, badge, website_check…). Anything else is dropped, never rejected.
+  channel: z.string().optional().transform((v) => (v && /^[a-z0-9_-]{1,40}$/.test(v.toLowerCase()) ? v.toLowerCase() : null)),
+  website_check_id: z.string().optional().transform((v) => (v && /^[0-9a-f-]{36}$/i.test(v) ? v : null)),
 });
 
-/** Submit an enquiry from a referral link. Returns the booking token (shown once) so the prospect can book a call. */
-export async function submitEnquiry(token: string, input: unknown, meta: { ip?: string | null } = {}) {
+/** Turn ?src=… into a safe channel label (or null). */
+export const cleanChannel = (v: unknown) => (typeof v === "string" && /^[a-z0-9_-]{1,40}$/i.test(v) ? v.toLowerCase() : null);
+
+/**
+ * Submit an enquiry: from a client's referral link (token), or from the public /start page (token null, a direct lead).
+ * Returns the booking token (shown once) so the prospect can book a call.
+ */
+export async function submitEnquiry(token: string | null, input: unknown, meta: { ip?: string | null } = {}) {
   const d = parse(enquirySchema, input);
   const age = Date.now() - d.started_at;
   if (age < 2500 || age > 24 * 3600_000) throw new AppError("Please take a moment to fill in the form, then try again.");
   const s = await getReferralSettings();
-  const link = await linkByToken(token);
-  if (!link || !s.enabled || s.paused) throw notFound("This referral link isn't active any more. You can still contact us directly.");
+  const link = token === null ? null : await linkByToken(token);
+  if (token !== null && (!link || !s.enabled || s.paused)) throw notFound("This referral link isn't active any more. You can still contact us directly.");
   const ip = hashIp(meta.ip);
   const email = d.email.toLowerCase();
   const out = await withDb(SYSTEM, async (tx) => {
     const [{ recent, perLink }] = await tx<{ recent: number; perLink: number }[]>`
       select (select count(*)::int from leads where submitted_ip = ${ip} and created_at > now() - interval '1 hour') as recent,
-             (select count(*)::int from referral_attributions where link_id = ${link.id} and created_at > now() - interval '1 hour') as "perLink"`;
+             ${link ? tx`(select count(*)::int from referral_attributions where link_id = ${link.id} and created_at > now() - interval '1 hour')` : tx`0`} as "perLink"`;
     if (recent >= s.max_enquiries_per_hour) throw new AppError("Too many enquiries from this connection. Please try again later.");
     const booking = newBookingToken();
     // Existing open lead with this email → same lead (no duplicate), attribution unchanged.
     const [dup] = await tx<{ id: string; created_at: Date }[]>`select id, created_at from leads where lower(email) = ${email} and stage not in ('lost', 'disqualified') order by created_at limit 1`;
     if (dup) {
       await tx`update leads set booking_token_hash = ${booking.hash} where id = ${dup.id}`;
-      await tx`insert into lead_activities (lead_id, kind, body, data) values (${dup.id}, 'duplicate', ${"Another enquiry was submitted through a referral link"}, ${tx.json({ service: d.service, problem: d.problem.slice(0, 500) } as never)})`;
+      await tx`insert into lead_activities (lead_id, kind, body, data) values (${dup.id}, 'duplicate', ${link ? "Another enquiry was submitted through a referral link" : "Another enquiry was submitted on the website"}, ${tx.json({ service: d.service, problem: d.problem.slice(0, 500), channel: d.channel } as never)})`;
       const [w] = await tx<{ code: string; ends_at: Date }[]>`select code, ends_at from coupons where lead_id = ${dup.id} and kind = 'welcome' and is_active and ends_at > now()`;
       return { leadId: dup.id, token: booking.token, duplicate: true, flags: [] as string[], welcome: w ?? null };
     }
-    const referrer = await tx<{ email: string }[]>`select email from client_profiles where id = ${link.client_id}
-      union select email from users where client_id = ${link.client_id}`;
+    const referrer = link ? await tx<{ email: string }[]>`select email from client_profiles where id = ${link.client_id}
+      union select email from users where client_id = ${link.client_id}` : [];
     const flags: string[] = [];
     if (referrer.some((r) => r.email.toLowerCase() === email)) flags.push("self_referral");
     const [existingClient] = await tx<{ id: string }[]>`select id from client_profiles where lower(email) = ${email} limit 1`;
-    if (existingClient && existingClient.id !== link.client_id) flags.push("existing_client");
-    if (existingClient?.id === link.client_id && !flags.includes("self_referral")) flags.push("self_referral");
+    if (existingClient && existingClient.id !== link?.client_id) flags.push("existing_client");
+    if (link && existingClient?.id === link.client_id && !flags.includes("self_referral")) flags.push("self_referral");
     if (perLink >= 10) flags.push("suspicious");
     const [lead] = await tx<{ id: string }[]>`
       insert into leads (source, stage, business_name, contact_name, email, phone, business_category, service, problem, budget_range, preferred_contact,
-                         contact_consent_at, flags, booking_token_hash, verified_at, submitted_ip, client_id)
-      values ('client_referral', ${flags.length ? "verification_pending" : "enquiry_submitted"}, ${d.business_name}, ${d.contact_name}, ${email}, ${d.phone}, ${d.business_category},
+                         contact_consent_at, flags, booking_token_hash, verified_at, submitted_ip, client_id, channel, website_check_id)
+      values (${link ? "client_referral" : "direct"}, ${flags.length ? "verification_pending" : "enquiry_submitted"}, ${d.business_name}, ${d.contact_name}, ${email}, ${d.phone}, ${d.business_category},
               ${d.service}, ${d.problem}, ${d.budget_range}, ${d.preferred_contact}, now(), ${flags}, ${booking.hash}, ${flags.length ? null : new Date()}, ${ip},
-              ${flags.includes("existing_client") ? existingClient!.id : null})
+              ${flags.includes("existing_client") ? existingClient!.id : null}, ${d.channel}, ${d.website_check_id ? (await tx`select 1 from website_checks where id = ${d.website_check_id}`).length ? d.website_check_id : null : null})
       returning id`;
     // Attribution only for genuine new referrals (not self-referrals or existing clients).
-    if (!flags.includes("self_referral") && !flags.includes("existing_client")) {
+    if (link && !flags.includes("self_referral") && !flags.includes("existing_client")) {
       const [w] = await tx<{ project_id: string }[]>`select project_id from referral_workflows where client_id = ${link.client_id} and status = 'referral_eligible' order by updated_at desc limit 1`;
       await tx`insert into referral_attributions (lead_id, referrer_client_id, link_id, project_id, method) values (${lead.id}, ${link.client_id}, ${link.id}, ${w?.project_id ?? null}, 'link')`;
     }
-    await tx`insert into lead_activities (lead_id, kind, body, data) values (${lead.id}, 'created', ${"Enquiry submitted through a client referral link"}, ${tx.json({ flags } as never)})`;
+    await tx`insert into lead_activities (lead_id, kind, body, data) values (${lead.id}, 'created', ${link ? "Enquiry submitted through a client referral link" : `Enquiry submitted on the website${d.channel ? ` (from ${d.channel})` : ""}`}, ${tx.json({ flags, channel: d.channel } as never)})`;
     const welcome = await (await import("./growth-engine")).welcomeCouponForLead(tx, lead.id);
-    return { leadId: lead.id, token: booking.token, duplicate: false, flags, referrerClientId: link.client_id, welcome };
+    return { leadId: lead.id, token: booking.token, duplicate: false, flags, referrerClientId: link?.client_id ?? null, welcome };
   });
   if (!out.duplicate) {
-    await emit("referral.enquiry.submitted", `referral.enquiry.submitted:${out.leadId}`, { lead_id: out.leadId, client_id: link.client_id }, { flags: out.flags });
+    if (link) await emit("referral.enquiry.submitted", `referral.enquiry.submitted:${out.leadId}`, { lead_id: out.leadId, client_id: link.client_id }, { flags: out.flags });
+    else await onDirectLead(out.leadId, out.flags);
   }
   await referralEmail({ key: `lead-ack:${out.leadId}:${out.duplicate ? Date.now() : "first"}`, to: email, subject: `Thanks for contacting ${company().name}`,
     body: `Hi ${d.contact_name.split(" ")[0]},\n\nThanks for your enquiry about ${d.service.toLowerCase()}. We'll review it and get back to you soon.${out.welcome ? `\n\nYour welcome offer: ${welcomeText(out.welcome)}` : ""}\n\nWant to talk sooner? Pick a time for a free discovery call:\n${appUrl()}/book/${out.token}\n\n${company().name}` });
   return { token: out.token, duplicate: out.duplicate, welcome: out.welcome ? { code: out.welcome.code, ends_at: out.welcome.ends_at } : null };
+}
+
+/** A new lead from the public page: assign it, alert every admin on their phone right away, and email the admin inbox. */
+async function onDirectLead(leadId: string, flags: string[]) {
+  await assignAndTask(leadId, flags.length ? `Check this enquiry (${flags.join(", ").replace(/_/g, " ")}) before contacting` : "Call the new website enquiry today", "enquiry");
+  const [l] = await withDb(SYSTEM, (tx) => tx<{ business_name: string; service: string | null; channel: string | null; phone: string | null }[]>`
+    select business_name, service, channel, phone from leads where id = ${leadId}`);
+  const { adminRecipient } = await import("./resolve-email");
+  const to = await adminRecipient().catch(() => "");
+  await referralEmail({ key: `lead-admin:${leadId}`, to, subject: `[Leads] New website enquiry: ${l?.business_name ?? ""}`,
+    body: `A new enquiry arrived on the website${l?.channel ? ` (from ${l.channel})` : ""}.\n\nBusiness: ${l?.business_name}\nService: ${l?.service ?? "—"}${l?.phone ? `\nPhone: ${l.phone}` : ""}${flags.length ? `\nFlags: ${flags.join(", ")}` : ""}\n\n${appUrl()}/admin/referrals/leads/${leadId}` });
 }
 
 function welcomeText(w: { code: string; ends_at: Date }) {

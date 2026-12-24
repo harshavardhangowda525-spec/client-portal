@@ -7,7 +7,9 @@ import { myTestimonials } from "@/server/showcase";
 import { TestimonialForm } from "./testimonial";
 import { Badge, Empty, Panel } from "@/components/ui";
 import { ActionButton, ActionForm, Submit } from "@/components/forms";
+import { company } from "@/lib/config";
 import { ShareTools } from "@/components/referrals/share";
+import { BadgeSnippet } from "@/components/referrals/badge";
 import { createLinkAction, manageLinkAction, dismissInvitationAction, emailPreferenceAction, introductionAction } from "@/app/actions/referrals";
 import { fmtDate } from "@/lib/format";
 
@@ -105,6 +107,11 @@ export default async function MyReferrals() {
                   </div>
                 )}
               </Panel>
+              {r.link.status === "active" && (
+                <Panel title="Add a badge to your website" sub="Paste this into your website's footer. Every business that enquires through it is credited to you, just like your link.">
+                  <BadgeSnippet url={r.link.url} company={company().name} />
+                </Panel>
+              )}
               {(
                 <Panel title="Introduce a business" sub="Tell us about a business that could use our help. We never contact anyone without permission.">
                   <ActionForm action={introductionAction} className="form-grid" toast resetOnSuccess>

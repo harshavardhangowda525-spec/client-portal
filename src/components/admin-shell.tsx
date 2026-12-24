@@ -24,6 +24,7 @@ export async function AdminShell({ actor, children }: { actor: Actor; children: 
         ] },
         { label: "Growth", items: [
           { href: "/admin/growth-engine", label: "Growth engine", icon: "sparkle", exact: true },
+          { href: "/admin/growth-engine/inbound", label: "Get more clients", icon: "trend" },
           { href: "/admin/growth-engine/campaigns", label: "Offers & credits setup", icon: "gift" },
           { href: "/admin/growth-engine/sms", label: "Text offers", icon: "chat", count: smsCount },
           { href: "/admin/growth", label: "Revenue & growth", icon: "trend" },

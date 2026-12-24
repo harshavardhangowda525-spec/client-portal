@@ -435,6 +435,32 @@ export async function clientEligibility(tx: Tx, clientId: string) {
 export const linkUrl = (token: string) => `${appUrl()}/r/${token}`;
 const newToken = () => randomBytes(24).toString("base64url");
 
+/**
+ * Give these clients a referral link if they don't have one yet (admin or system transaction), so texts, the
+ * website badge and the referral kit always carry a link, even for clients who never open the portal.
+ * Sample clients and clients whose portal access was revoked are skipped. Returns client id → token.
+ */
+export async function ensureReferralLinks(tx: Tx, clientIds: string[], createdBy: string | null = null): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!clientIds.length) return out;
+  const s = await getReferralSettings();
+  const rows = await tx<{ id: string; token: string | null; status: string | null; live: boolean; ok: boolean }[]>`
+    select c.id, l.token, l.status, (l.expires_at is null or l.expires_at > now()) as live, (not c.is_sample and c.portal_access_revoked_at is null) as ok
+    from client_profiles c left join referral_links l on l.client_id = c.id where c.id = any(${clientIds}::uuid[])`;
+  for (const r of rows) {
+    if (!r.ok || r.status === "disabled") continue;          // a link the admin turned off stays off
+    if (r.token && r.live) { out.set(r.id, r.token); continue; }
+    const expires = s.link_expiry_days ? new Date(Date.now() + s.link_expiry_days * 86400_000) : null;
+    // One link per client: an expired one is renewed with a fresh token.
+    const [l] = await tx<{ token: string }[]>`
+      insert into referral_links (client_id, created_by, token, expires_at) values (${r.id}, ${createdBy}, ${newToken()}, ${expires})
+      on conflict (client_id) do update set token = excluded.token, expires_at = excluded.expires_at where referral_links.status = 'active'
+      returning token`;
+    if (l) out.set(r.id, l.token);
+  }
+  return out;
+}
+
 /** The client's link, created on first use (only once they're eligible). */
 export async function getOrCreateLink(actor: Actor) {
   if (actor.role !== "client" || !actor.clientId) throw new AppError("Only clients have referral links.");
@@ -569,7 +595,7 @@ export const STAGES = {
 export type Stage = keyof typeof STAGES;
 
 export type Lead = {
-  id: string; source: string; stage: Stage; business_name: string; contact_name: string | null; email: string | null; phone: string | null; business_category: string | null;
+  id: string; source: string; channel: string | null; website_check_id: string | null; stage: Stage; business_name: string; contact_name: string | null; email: string | null; phone: string | null; business_category: string | null;
   service: string | null; problem: string | null; budget_range: string | null; preferred_contact: string | null; intro_note: string | null; contact_consent_at: Date | null;
   contact_permission: boolean; owner_id: string | null; client_id: string | null; flags: string[]; lost_reason: string | null; ai_assessment: Record<string, unknown> | null;
   verified_at: Date | null; qualified_at: Date | null; call_booked_at: Date | null; call_completed_at: Date | null; proposal_sent_at: Date | null; proposal_accepted_at: Date | null;
@@ -592,7 +618,9 @@ export async function assignAndTask(leadId: string, task: string, key: string) {
     if (!l.owner_id && owner) await tx`update leads set owner_id = ${owner} where id = ${leadId}`;
     const [t] = await tx<{ id: string }[]>`insert into lead_tasks (lead_id, description, due_at, assigned_to, dedupe_key)
       values (${leadId}, ${task}, now() + interval '1 day', ${owner}, ${`${key}:${leadId}`}) on conflict (dedupe_key) do nothing returning id`;
-    if (t && owner) await tx`insert into notifications (user_id, type, title, link) values (${owner}, 'referral_lead', ${`New referral lead: ${l.business_name}`}, ${`/admin/referrals/leads/${leadId}`})`;
+    // Pushed to the owner's phone straight away: leads contacted within minutes convert far better.
+    if (t && owner) await tx`insert into notifications (user_id, type, title, body, link, push_state) values (${owner}, 'referral_lead',
+      ${`New lead: ${l.business_name}`}, ${"Call them now while they're still interested."}, ${`/admin/referrals/leads/${leadId}`}, 'pending')`;
   });
 }
 
@@ -632,7 +660,8 @@ export async function getLead(actor: Actor, leadId: string) {
       join (select distinct on (proposal_id) * from proposal_versions order by proposal_id, version_no desc) l on l.proposal_id = p.id
       where p.client_id = ${lead.client_id} order by p.created_at desc` : [];
     const [rev] = lead.client_id ? await tx<{ revenue: number }[]>`select ${revenueSql(tx, lead.client_id)} as revenue` : [{ revenue: 0 }];
-    return { lead, attribution: attribution ?? null, activities, tasks, calls, proposals, revenue: Number(rev.revenue) };
+    const websiteCheck = await (await import("./website-check")).websiteCheckForLead(tx, lead.website_check_id);
+    return { lead, attribution: attribution ?? null, activities, tasks, calls, proposals, revenue: Number(rev.revenue), websiteCheck };
   });
 }
 

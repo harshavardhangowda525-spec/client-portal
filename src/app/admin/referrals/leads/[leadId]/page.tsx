@@ -35,7 +35,7 @@ export default async function LeadPage({ params }: { params: Promise<{ leadId: s
         <h2 style={{ margin: "4px 0" }}>{l.business_name}</h2>
         <div className="row" style={{ flexWrap: "wrap" }}><Badge tone={stageTone(l.stage)}>{STAGES[l.stage]}</Badge>
           {l.flags.map((f) => <Badge key={f} tone="amber" plain>{f.replace(/_/g, " ")}</Badge>)}
-          <span className="small muted">{l.source === "client_referral" ? "Client referral" : l.source} · created {fmtDateTime(l.created_at)}</span></div>
+          <span className="small muted">{l.source === "client_referral" ? "Client referral" : l.source === "direct" ? "Website enquiry (/start)" : l.source}{l.channel ? ` · from ${l.channel}` : ""} · created {fmtDateTime(l.created_at)}</span></div>
         <Link className="btn btn-primary btn-sm" href={`/admin/proposals/ai?lead=${l.id}`} style={{ marginTop: 10, alignSelf: "flex-start" }}>Draft proposal with AI</Link>
       </div>
       <ol className="row" style={{ listStyle: "none", padding: 0, margin: 0, gap: 6, flexWrap: "wrap" }} aria-label="Progress">
@@ -49,6 +49,14 @@ export default async function LeadPage({ params }: { params: Promise<{ leadId: s
               : <p className="small muted" style={{ margin: 0 }}>No referral attribution{l.flags.includes("self_referral") ? " (self-referral)" : l.flags.includes("existing_client") ? " (existing client)" : ""}.</p>}
             {d.revenue > 0 && <p className="small" style={{ marginBottom: 0 }}>Attributed revenue so far: <strong><Money value={d.revenue} /></strong></p>}
           </Panel>
+          {d.websiteCheck && (
+            <Panel title={`Their website check: ${d.websiteCheck.score ?? "—"}/100`}>
+              <p className="small muted" style={{ marginTop: 0 }}><a href={d.websiteCheck.url} target="_blank" rel="noopener noreferrer nofollow">{d.websiteCheck.url}</a> · checked {fmtDateTime(d.websiteCheck.created_at)}. Open the call with these.</p>
+              <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
+                {d.websiteCheck.results.filter((i) => i.status !== "pass").map((i) => <li key={i.key}><strong>{i.label}</strong>: {i.detail}</li>)}
+              </ul>
+            </Panel>
+          )}
           <Panel title="Details">
             <ActionForm action={updateLeadAction.bind(null, l.id)} className="form-grid" toast>
               <label className="field"><span className="label">Business</span><input name="business_name" className="input" defaultValue={l.business_name} required /></label>

@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
+import { after } from "next/server";
 import * as RF from "@/server/referrals";
 import * as PUB from "@/server/referral-public";
 import * as BK from "@/server/booking";
@@ -18,6 +19,8 @@ const ip = async () => {
 const publicRun = async (fn: () => Promise<string | void>): Promise<ActionState> => {
   try {
     const m = await fn();
+    // New-lead alerts go to the admins' phones after the response is sent.
+    after(async () => { try { await (await import("@/server/growth-engine")).flushPush(); } catch (e) { console.error("[push]", e); } });
     return { ok: true, message: m || undefined, at: Date.now() };
   } catch (e) {
     if ((e as { digest?: string }).digest?.startsWith("NEXT_REDIRECT")) throw e;
@@ -32,6 +35,15 @@ export async function submitEnquiryAction(token: string, _: ActionState, fd: For
   let booking = "";
   const r = await publicRun(async () => {
     const out = await PUB.submitEnquiry(token, { ...form(fd), consent: fd.get("consent") === "on" }, { ip: await ip() });
+    booking = out.token;
+  });
+  if (r?.ok && booking) redirect(`/book/${booking}?new=1`);
+  return r;
+}
+export async function submitDirectEnquiryAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  let booking = "";
+  const r = await publicRun(async () => {
+    const out = await PUB.submitEnquiry(null, { ...form(fd), consent: fd.get("consent") === "on" }, { ip: await ip() });
     booking = out.token;
   });
   if (r?.ok && booking) redirect(`/book/${booking}?new=1`);
@@ -181,5 +193,18 @@ export async function publicConsultAction(token: string, messages: { role: "user
     if (e instanceof AppError) return { ok: false as const, error: e.message };
     console.error("[public consult]", e);
     return { ok: false as const, error: "The consultant is unavailable right now. Please send us your enquiry below." };
+  }
+}
+
+// ---- public: free website check (lead magnet on /start) ----
+export async function websiteCheckAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  try {
+    const { runWebsiteCheck } = await import("@/server/website-check");
+    const r = await runWebsiteCheck(String(fd.get("url") ?? ""), await ip());
+    return { ok: true, data: r as unknown as Record<string, unknown>, at: Date.now() };
+  } catch (e) {
+    if (e instanceof AppError) return { ok: false, error: e.message, at: Date.now() };
+    console.error("[website check]", e);
+    return { ok: false, error: "We couldn't check that website right now. Please try again.", at: Date.now() };
   }
 }

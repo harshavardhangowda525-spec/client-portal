@@ -24,6 +24,9 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         <p className="tiny faint" style={{ textAlign: "center", marginTop: 20 }}>
           New client? Use the private invitation link sent to you by Infinity Web &amp; Apps.
         </p>
+        <p className="small" style={{ textAlign: "center", margin: "8px 0 0" }}>
+          Not a client yet? <a href="/start?src=portal_login">Get a free website check →</a>
+        </p>
       </div>
     </div>
   );
