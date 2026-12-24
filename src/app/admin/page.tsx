@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireAdmin } from "@/lib/session";
 import { adminDashboard } from "@/server/dashboards";
+import { goalProgress } from "@/server/inbound";
 import { Badge, Empty, Money, PageHead, Panel, ProgressBar, ProjectBadge } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { fmtDate, PAYMENT_METHODS, timeAgo } from "@/lib/format";
@@ -11,12 +12,22 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminDashboard() {
   const actor = await requireAdmin();
-  const d = await adminDashboard(actor);
+  const [d, g] = await Promise.all([adminDashboard(actor), goalProgress(actor)]);
   const live = d.projects.filter((p) => !["completed", "cancelled", "declined"].includes(p.status));
   const attention = d.accepted.length + d.changeReqs.length + d.overdueMilestones.length + d.overdueInvoices.length + d.pendingPayments.length;
   return (
     <>
       <PageHead eyebrow="Infinity Web & Apps" title={`Hello, ${actor.name.split(" ")[0]}`} sub={`${live.length} active project${live.length === 1 ? "" : "s"} · ${attention} item${attention === 1 ? "" : "s"} need attention`} />
+      <Link href="/admin/growth-engine/inbound" className="glass panel goal-strip" aria-label="Client goal: open Get more clients">
+        <div className="grow stack-sm">
+          <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+            <strong>{g.clients} of {g.goal.target} clients</strong>
+            <span className="small muted">{g.remaining ? `${g.remaining} to go in ${g.daysLeft} days · ~${g.perWeek}/week · ${g.leads_open} open lead${g.leads_open === 1 ? "" : "s"}` : "Goal reached 🎉"}{g.sprint ? ` · referral sprint +${g.sprint.bonus_percent}% live` : ""}</span>
+          </div>
+          <ProgressBar value={Math.min(100, Math.round((g.clients / Math.max(1, g.goal.target)) * 100))} label="Progress to client goal" />
+        </div>
+        <Icon name="trend" />
+      </Link>
       <div className="grid grid-3">
         <Panel><span className="tiny faint">Received (confirmed)</span><div className="stat-value"><Money value={d.money.received} /></div></Panel>
         <Panel><span className="tiny faint">Outstanding on issued invoices</span><div className="stat-value"><Money value={d.money.outstanding} /></div></Panel>

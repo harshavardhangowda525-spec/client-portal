@@ -1,5 +1,5 @@
 import { headers } from "next/headers";
-import { landing, ENQUIRY_SERVICES } from "@/server/referral-public";
+import { landing, ENQUIRY_SERVICES, cleanChannel } from "@/server/referral-public";
 import { EnquiryForm } from "@/components/referrals/public-forms";
 import { Toaster } from "@/components/forms";
 import { Aurora } from "@/components/growth/motion";
@@ -12,8 +12,10 @@ export const metadata = { title: "Infinity Web & Apps — a recommendation for y
 
 const CAT: Record<string, string> = { websites: "Websites", apps: "Apps", software: "Software", ai_automation: "AI & automation", care: "Care" };
 
-export default async function ReferralLanding({ params }: { params: Promise<{ token: string }> }) {
+export default async function ReferralLanding({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<Record<string, string | undefined>> }) {
   const { token } = await params;
+  const sp = await searchParams;
+  const channel = cleanChannel(sp.src ?? sp.utm_source);
   const h = await headers();
   const page = await landing(token, (h.get("x-forwarded-for")?.split(",")[0] ?? h.get("x-real-ip") ?? "").trim() || null);
   if (!page) {
@@ -85,7 +87,7 @@ export default async function ReferralLanding({ params }: { params: Promise<{ to
         <section id="enquiry" className="ge-glass ge-card">
           <h2 className="ge-hd" style={{ fontSize: 22 }}>Tell us about your business</h2>
           <p className="small muted" style={{ marginTop: 0 }}>We&apos;ll reply within one working day. You can book a free discovery call right after sending this{w ? ", and you'll get your welcome code" : ""}.</p>
-          <EnquiryForm token={token} services={ENQUIRY_SERVICES} />
+          <EnquiryForm token={token} services={ENQUIRY_SERVICES} channel={channel} />
         </section>
         <p className="tiny faint" style={{ textAlign: "center" }}>{page.company}. We only use your details to respond to your enquiry.</p>
       </div>

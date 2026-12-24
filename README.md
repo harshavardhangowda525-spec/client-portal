@@ -78,7 +78,7 @@ insert into schema_migrations (name) values ('002_proposals.sql');
 grant select, insert, update, delete on all tables in schema public to portal_app;
 grant usage, select on all sequences in schema public to portal_app;
 ```
-For later migrations, such as `003_client_archive.sql`, `004_maintenance.sql` through `013_password_resets.sql`, repeat step 1 with that file, then record it the same way, for example `insert into schema_migrations (name) values ('003_client_archive.sql');`. Re-running the grants afterwards is harmless.
+For later migrations, such as `003_client_archive.sql`, `004_maintenance.sql` through `014_inbound_growth.sql`, repeat step 1 with that file, then record it the same way, for example `insert into schema_migrations (name) values ('003_client_archive.sql');`. Re-running the grants afterwards is harmless.
 
 Running `npm run db:migrate` as the database owner does the first step automatically. You still need the grants if the app connects as `portal_app`.
 
@@ -333,6 +333,18 @@ Migrations `011` and `012_growth_engine.sql` add this. Existing payments, invoic
 - **Android / desktop:** tap **Turn on notifications** in Offers or the Command Centre and allow.
 - **iPhone / iPad (iOS 16.4+):** open the portal in Safari → Share → **Add to Home Screen**, open it from the home-screen icon, then turn notifications on. The page shows these steps.
 - A notification counts as sent only when the push service accepts it; expired devices are removed automatically.
+
+## Getting more clients (Admin → Growth → Get more clients)
+
+Everything here is free and uses no outside service.
+
+- **Client goal** on the admin dashboard and this page: clients so far against the target (default 32 by 31 Jan 2027), new clients needed per week, and roughly how many more leads that takes. Leads are counted by source over 60 days.
+- **Public enquiry page `/start`**: anyone can enquire, no referral link needed. Enquiries become `direct` leads with the welcome offer and the booking link, and the lead's owner gets a phone (web push) alert straight away plus an email. Add `?src=instagram` (google, whatsapp, linkedin, qr…) to the link to see which channel each lead came from. The sign-in page links to it.
+- **Free website check** on `/start`: a visitor enters their site and gets a score out of 100 with fixes (https, speed, mobile, Google title and description, heading, image text, tap-to-call / WhatsApp, enquiry form, social preview, business details, analytics, footer year). The results pre-fill the enquiry, and the admin lead page shows them so you can open the call with them. The page is fetched server-side once, only from public addresses (no private, local or metadata IPs, redirects re-checked), ports 80/443, 9 s and 1.5 MB at most; 8 checks per visitor a day and 300 an hour overall. IPs aren't stored, only a daily hash.
+- **Referral kit**: every client now gets a referral link automatically (texts from *Text offers* always include it), unless you turned their link off. Send each client their link by SMS or WhatsApp from your phone, and give them the **"Website by Infinity Web & Apps" badge** (plain HTML, no script) for their site footer. Clients also see the badge on their Referrals page. Badge enquiries are tagged `badge`.
+- **Referral sprint**: a limited-time bonus (e.g. +5%) on referral credits for referrals whose enquiry arrives during the sprint, still within the per-referral cap. Starting one tells every client at once (portal, phone, and a ready-made text in *Text offers*).
+
+Migration `014_inbound_growth.sql`.
 
 ## View as client
 

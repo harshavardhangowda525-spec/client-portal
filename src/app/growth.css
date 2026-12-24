@@ -217,3 +217,15 @@ html[data-theme="light"] .ge-funnel .bar i { background: linear-gradient(90deg, 
 .ge-day:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .ai-draft-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 @media (max-width: 900px) { .ai-draft-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Free website check (/start) */
+.wc-form { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.wc-form .field { min-width: min(100%, 280px); }
+.wc-head { display: flex; gap: 16px; align-items: center; }
+.wc-score { --p: 0; width: 84px; height: 84px; border-radius: 50%; flex: none; display: grid; place-content: center; text-align: center;
+  background: radial-gradient(closest-side, rgba(10,14,30,.92) 78%, transparent 80% 100%), conic-gradient(var(--wc) calc(var(--p) * 1%), rgba(255,255,255,.1) 0); }
+.wc-score span { font-size: 26px; font-weight: 700; line-height: 1; }
+.wc-score small { font-size: 11px; opacity: .7; }
+.wc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+.wc-list li { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 14px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); }
+.wc-mark { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-content: center; font-size: 12px; font-weight: 700; color: #0b0f1d; }

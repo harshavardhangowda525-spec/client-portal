@@ -6,7 +6,7 @@ import { notifyAdmins, notifyClientUsers } from "./notify";
 import { sendEmail } from "./delivery";
 import { AppError, forbidden, notFound } from "@/lib/errors";
 import { appUrl, company } from "@/lib/config";
-import { istToday, addDays, daysBetween } from "@/lib/dates";
+import { istToday, istDate, addDays, daysBetween } from "@/lib/dates";
 
 /**
  * Infinity Growth Engine.
@@ -186,20 +186,23 @@ export async function onPaymentForCredits(paymentId: string) {
     if (p.status !== "confirmed" || !s.enabled) return null;
     if (p.source !== "manual" && !p.verified_at) return null;
     // The paying client must have come in through a referral (attribution exists, lead not lost/disqualified or flagged).
-    const [a] = await tx<{ lead_id: string; referrer_client_id: string; flags: string[]; business_name: string }[]>`
-      select a.lead_id, a.referrer_client_id, l.flags, l.business_name from referral_attributions a join leads l on l.id = a.lead_id
+    const [a] = await tx<{ lead_id: string; referrer_client_id: string; flags: string[]; business_name: string; created_at: Date }[]>`
+      select a.lead_id, a.referrer_client_id, l.flags, l.business_name, l.created_at from referral_attributions a join leads l on l.id = a.lead_id
       where l.client_id = ${p.client_id} and l.stage not in ('lost', 'disqualified') order by l.created_at limit 1`;
     if (!a || a.referrer_client_id === p.client_id || a.flags.some((f) => BLOCKING_FLAGS.includes(f))) return null;
     const [ref] = await tx<{ growth_tier: TierKey; portal_access_revoked_at: Date | null }[]>`select growth_tier, portal_access_revoked_at from client_profiles where id = ${a.referrer_client_id}`;
     if (!ref || ref.portal_access_revoked_at) return null;
     const tier = s.tiers.find((t) => t.key === ref.growth_tier) ?? s.tiers[0];
     const [{ used }] = await tx<{ used: number }[]>`select coalesce(sum(amount), 0)::int as used from credit_ledger where lead_id = ${a.lead_id} and kind = 'earn' and status <> 'reversed'`;
-    const amount = Math.min(Math.round((Number(p.amount) * tier.percent) / 100), Math.max(0, s.cap_per_referral - used));
+    // A referral sent in during a referral sprint earns the sprint bonus on top of the tier rate.
+    const bonus = sprintBonusFor(await getGoal(tx), istDate(a.created_at));
+    const percent = tier.percent + bonus;
+    const amount = Math.min(Math.round((Number(p.amount) * percent) / 100), Math.max(0, s.cap_per_referral - used));
     if (amount < 1) return null;
     const [row] = await tx<{ id: string }[]>`
       insert into credit_ledger ${tx({ client_id: a.referrer_client_id, kind: "earn", status: s.pending_days > 0 ? "pending" : "approved", amount, remaining: amount,
-        lead_id: a.lead_id, payment_id: p.id, tier: tier.key, percent: tier.percent, base_amount: p.amount,
-        note: `${tier.name} ${tier.percent}% of a referred payment by ${a.business_name}`,
+        lead_id: a.lead_id, payment_id: p.id, tier: tier.key, percent, base_amount: p.amount,
+        note: `${tier.name} ${tier.percent}%${bonus ? ` + ${bonus}% referral sprint bonus` : ""} of a referred payment by ${a.business_name}`,
         approve_after: new Date(Date.now() + s.pending_days * 86400_000),
         approved_at: s.pending_days > 0 ? null : new Date(),
         expires_at: s.pending_days > 0 ? null : expiryFrom(new Date(), s) })}
@@ -830,10 +833,35 @@ export async function runCampaigns(now = new Date()) {
 // Referral offer announcements (portal + phone, optional email)
 // ---------------------------------------------------------------------------
 /** What a client gets for referring, in one sentence, from the live settings. */
-export function referralOfferSummary(s: GrowthSettings) {
+export function referralOfferSummary(s: GrowthSettings, sprint: Sprint | null = null) {
   const [silver, gold, platinum] = s.tiers;
   const friend = s.welcome.enabled ? ` The business you refer gets ${s.welcome.percent}% off their first project (up to ₹${s.welcome.max_discount.toLocaleString("en-IN")}).` : "";
-  return `Refer a business and earn ${silver.percent}% of what they pay back as Infinity Credits (${gold.name} ${gold.percent}%, ${platinum.name} ${platinum.percent}%).${friend}`;
+  const extra = sprint ? ` Limited time: refer a business by ${fmtDay(sprint.ends_on)} and earn an extra ${sprint.bonus_percent}% (${silver.percent + sprint.bonus_percent}%, ${gold.percent + sprint.bonus_percent}% or ${platinum.percent + sprint.bonus_percent}%).` : "";
+  return `Refer a business and earn ${silver.percent}% of what they pay back as Infinity Credits (${gold.name} ${gold.percent}%, ${platinum.name} ${platinum.percent}%).${extra}${friend}`;
+}
+const fmtDay = (d: string) => new Date(`${d}T12:00:00+05:30`).toLocaleDateString("en-IN", { day: "numeric", month: "long", timeZone: "Asia/Kolkata" });
+
+// ---------------------------------------------------------------------------
+// Client goal and referral sprint (app_settings 'growth_goal')
+// ---------------------------------------------------------------------------
+export type Sprint = { enabled: boolean; bonus_percent: number; starts_on: string; ends_on: string };
+export type Goal = { target: number; by: string; sprint: Sprint };
+const DEFAULT_GOAL: Goal = { target: 32, by: "2027-01-31", sprint: { enabled: false, bonus_percent: 5, starts_on: istToday(), ends_on: "2027-01-31" } };
+
+export async function getGoal(tx?: Tx): Promise<Goal> {
+  const load = async (t: Tx) => (await t<{ value: Partial<Goal> }[]>`select value from app_settings where key = 'growth_goal'`)[0]?.value;
+  const v = (tx ? await load(tx) : await withDb(SYSTEM, load)) ?? {};
+  return { ...DEFAULT_GOAL, ...v, sprint: { ...DEFAULT_GOAL.sprint, ...(v.sprint ?? {}) } };
+}
+
+/** The sprint running on this IST date, or null. */
+export function activeSprint(g: Goal, day = istToday()): Sprint | null {
+  const sp = g.sprint;
+  return sp.enabled && sp.bonus_percent > 0 && day >= sp.starts_on && day <= sp.ends_on ? sp : null;
+}
+/** Bonus % for a referral that came in on this IST date (0 outside a sprint). */
+export function sprintBonusFor(g: Goal, leadDay: string) {
+  return activeSprint(g, leadDay)?.bonus_percent ?? 0;
 }
 
 const announceSchema = z.object({
@@ -845,7 +873,7 @@ const announceSchema = z.object({
 
 async function broadcastReferralOffer(tx: Tx, d: z.infer<typeof announceSchema>, s: GrowthSettings) {
   const people = await audienceClients(tx, d.audience);
-  const body = [d.message, referralOfferSummary(s)].filter(Boolean).join(" ");
+  const body = [d.message, referralOfferSummary(s, activeSprint(await getGoal(tx)))].filter(Boolean).join(" ");
   const n = await notifyClients(tx, people.map((p) => p.id), { type: "referral_offer", title: d.title, body, link: "/portal/referrals" });
   if (d.email && people.length) {
     const rows = await tx<{ email: string; owner_name: string }[]>`select email, owner_name from client_profiles where id = any(${people.map((p) => p.id)}::uuid[]) and email is not null`;
@@ -930,9 +958,10 @@ export async function smsOutbox(actor: Actor): Promise<SmsOffer[]> {
 
     const refs = await tx<{ id: string; data: { title?: string; message?: string; audience?: string } }[]>`
       select id::text, data from audit_logs where action = 'referral_offer.announced' and created_at > now() - interval '30 days' order by created_at desc limit 5`;
+    const sprint = activeSprint(await getGoal(tx));
     for (const a of refs) {
       const ids = (await audienceClients(tx, a.data.audience === "gold_platinum" ? "gold_platinum" : "clients", true)).map((p) => p.id);
-      const body = [a.data.message, referralOfferSummary(s)].filter(Boolean).join(" ");
+      const body = [a.data.message, referralOfferSummary(s, sprint)].filter(Boolean).join(" ");
       const title = a.data.title ?? "Referral offer";
       offers.push({ key: `ref:${a.id}`, kind: "referral", title, ends_at: null, ids,
         text: (r, link) => `Hi ${first(r.owner_name)}, ${title} from ${firm}. ${body}${link ? ` Your personal referral link to share: ${link}` : ""} ${STOP}` });
@@ -940,10 +969,13 @@ export async function smsOutbox(actor: Actor): Promise<SmsOffer[]> {
 
     const all = [...new Set(offers.flatMap((o) => o.ids))];
     if (!all.length) return offers.map((o) => ({ key: o.key, kind: o.kind, title: o.title, ends_at: o.ends_at, recipients: [] }));
-    const people = await tx<{ client_id: string; business_name: string; owner_name: string; phone: string; link: string | null }[]>`
+    // Referral texts must carry the client's own link, so anyone without one gets it now.
+    const refIds = [...new Set(offers.filter((o) => o.kind === "referral").flatMap((o) => o.ids))];
+    const links = await (await import("./referrals")).ensureReferralLinks(tx, refIds, actor.userId);
+    const people = (await tx<{ client_id: string; business_name: string; owner_name: string; phone: string; link: string | null }[]>`
       select c.id as client_id, c.business_name, c.owner_name, c.phone,
         (select l.token from referral_links l where l.client_id = c.id and l.status = 'active' and (l.expires_at is null or l.expires_at > now())) as link
-      from client_profiles c where c.id = any(${all}::uuid[]) order by c.business_name`;
+      from client_profiles c where c.id = any(${all}::uuid[]) order by c.business_name`).map((p) => ({ ...p, link: p.link ?? links.get(p.client_id) ?? null }));
     const sent = await tx<{ dedupe_key: string; created_at: Date }[]>`select dedupe_key, created_at from follow_up_log where kind = 'offer_sms' and client_id = any(${all}::uuid[])`;
     const sentAt = new Map(sent.map((r) => [r.dedupe_key, r.created_at]));
     return offers.map((o) => {

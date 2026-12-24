@@ -104,3 +104,12 @@ export async function markSmsSentAction(key: string, clientId: string, sent: boo
 export async function smsOptOutAction(clientId: string) {
   return run("admin", async (a) => { await GE.smsOptOut(a, clientId); return "Marked as opted out. They won't get offers again."; });
 }
+
+// ---- inbound growth: goal, referral sprint ----
+export async function saveGoalAction(_: ActionState, fd: FormData) {
+  return run("admin", async (a) => {
+    const { saveGoal } = await import("@/server/inbound");
+    const r = await saveGoal(a, { ...form(fd), sprint_enabled: checkbox(fd, "sprint_enabled") });
+    return r.announced ? `Saved. ${r.announced} client${r.announced === 1 ? " was" : "s were"} told about the sprint; it's also ready in Text offers.` : "Saved.";
+  });
+}
