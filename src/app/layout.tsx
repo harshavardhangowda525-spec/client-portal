@@ -2,6 +2,8 @@ import type { Metadata, Viewport } from "next";
 import { cookies } from "next/headers";
 import "./globals.css";
 import "./growth.css";
+import { Snow } from "@/components/growth/snow";
+import { seasonalThemeActive } from "@/server/seasonal";
 
 export const metadata: Metadata = {
   title: { default: "Project Portal — Infinity Web & Apps", template: "%s · Infinity Web & Apps" },
@@ -18,9 +20,10 @@ export async function generateViewport(): Promise<Viewport> {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const theme = (await cookies()).get("theme")?.value === "light" ? "light" : "dark";
+  const season = (await seasonalThemeActive()) ? "xmas" : undefined;   // Christmas look: snow on every page while the offer's theme runs
   return (
-    <html lang="en" data-theme={theme} suppressHydrationWarning>
-      <body>{children}</body>
+    <html lang="en" data-theme={theme} data-season={season} suppressHydrationWarning>
+      <body>{children}{season && <Snow />}</body>
     </html>
   );
 }

@@ -6,6 +6,8 @@ import { PayBox } from "@/components/views/pay-box";
 import { Icon } from "@/components/icons";
 import { fmtDate, PROJECT_TYPES, timeAgo, UPDATE_KINDS } from "@/lib/format";
 import { ApprovalResponse } from "./approval-response";
+import { clientOffer } from "@/server/seasonal";
+import { ChristmasOffer } from "@/components/growth/christmas-offer";
 
 export const metadata = { title: "Overview" };
 
@@ -18,7 +20,7 @@ export default async function Overview({ params }: { params: Promise<{ projectId
   const actor = await requireClient();
   const { projectId } = await params;
   const base = `/portal/${projectId}`;
-  const { o, askFeedback, activity, billing, pd, rec } = await clientProjectHome(actor, projectId);
+  const [{ o, askFeedback, activity, billing, pd, rec }, xmas] = await Promise.all([clientProjectHome(actor, projectId), clientOffer(actor)]);
   const unpaid = billing.invoices.filter((i) => ["issued", "partially_paid"].includes(i.status) && i.balance > 0)
     .sort((a, b) => (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999"));
   const nextInvoice = unpaid[0] ?? null;
@@ -70,6 +72,7 @@ export default async function Overview({ params }: { params: Promise<{ projectId
           <ProgressRing value={o.progress} />
         </div>
       </section>
+      {xmas && <ChristmasOffer offer={xmas.offer} link={xmas.link} compact />}
 
       {o.project.status === "cancelled" && <div className="notice error">This project has been cancelled.{o.project.cancel_reason ? ` Reason: ${o.project.cancel_reason}` : ""}</div>}
       {o.project.status === "on_hold" && <div className="notice warn">This project is currently on hold. We will update you when work resumes.</div>}

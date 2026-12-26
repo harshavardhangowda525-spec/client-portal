@@ -12,6 +12,8 @@ import { ShareTools } from "@/components/referrals/share";
 import { BadgeSnippet } from "@/components/referrals/badge";
 import { createLinkAction, manageLinkAction, dismissInvitationAction, emailPreferenceAction, introductionAction } from "@/app/actions/referrals";
 import { fmtDate } from "@/lib/format";
+import { clientOffer } from "@/server/seasonal";
+import { ChristmasOffer } from "@/components/growth/christmas-offer";
 
 export const metadata = { title: "Growth Partner" };
 export const dynamic = "force-dynamic";
@@ -21,6 +23,7 @@ export default async function MyReferrals() {
   const actor = await requireClient();
   const [g, testimonials] = await Promise.all([myGrowth(actor), myTestimonials(actor)]); // creates the link on first visit
   const r = await myReferrals(actor);
+  const xmas = await clientOffer(actor);
   await markOffersSeen(actor, "referral_offer");
   const tierCls = g.tier.key === "silver" ? "silver" : g.tier.key === "platinum" ? "platinum" : "";
   return (
@@ -35,6 +38,7 @@ export default async function MyReferrals() {
           </div>
           <Link className="btn" href="/portal/wallet">My wallet · {g.balance.available.toLocaleString("en-IN")} credits</Link>
         </header>
+        {xmas && <ChristmasOffer offer={xmas.offer} link={xmas.link} />}
         <div className="ge-stats ge-in i1">
           <div className="ge-glass ge-stat"><div className="v"><CountUp value={g.stats.total} /></div><div className="l">Referrals</div></div>
           <div className="ge-glass ge-stat"><div className="v"><CountUp value={g.successful} /></div><div className="l">Became clients</div></div>

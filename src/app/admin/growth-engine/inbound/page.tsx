@@ -1,7 +1,8 @@
 import { requireAdmin } from "@/lib/session";
 import { goalProgress, referralKit } from "@/server/inbound";
-import { saveGoalAction } from "@/app/actions/growth-engine";
-import { ActionForm, CopyButton, Submit } from "@/components/forms";
+import { saveGoalAction, saveSeasonalAction, announceSeasonalAction, setGiftAction } from "@/app/actions/growth-engine";
+import { getSeasonal, activeOffer, adminGifts, giftLabel } from "@/server/seasonal";
+import { ActionButton, ActionForm, CopyButton, Submit } from "@/components/forms";
 import { BadgeSnippet } from "@/components/referrals/badge";
 import { Badge, Panel, ProgressBar } from "@/components/ui";
 import { company } from "@/lib/config";
@@ -18,7 +19,8 @@ const telHref = (p: string | null) => { const d = (p ?? "").replace(/\D/g, ""); 
 
 export default async function Inbound() {
   const actor = await requireAdmin();
-  const [g, kit] = await Promise.all([goalProgress(actor), referralKit(actor)]);
+  const [g, kit, xs, gifts] = await Promise.all([goalProgress(actor), referralKit(actor), getSeasonal(), adminGifts(actor)]);
+  const xLive = !!activeOffer(xs);
   const pct = Math.min(100, Math.round((g.clients / Math.max(1, g.goal.target)) * 100));
   const by = new Date(`${g.goal.by}T12:00:00+05:30`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" });
   return (
@@ -69,6 +71,42 @@ export default async function Inbound() {
           </ActionForm>
         </Panel>
       </div>
+
+      <Panel id="gifts" title="Christmas referral offer" sub={xLive ? `Live until ${xs.ends_on}. Clients see it in their portal with the snow theme. Referrals that enquire during the offer unlock a gift when they pay their first invoice.` : "Off. Turn it on to show it to clients and unlock gifts for referrals."}
+        actions={<Badge tone={xLive ? "green" : "amber"}>{xLive ? "Live" : "Off"}</Badge>}>
+        <div className="stack">
+          {xLive && <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            <ActionButton action={announceSeasonalAction} className="btn btn-primary" confirm="Send the Christmas offer to every client now (portal, phone notification and email)?">Send to all clients now</ActionButton>
+            <span className="small muted">Portal + phone notification + email, and a ready-made text for each client in <a href="/admin/growth-engine/sms">Text offers</a>.</span></div>}
+          <ActionForm action={saveSeasonalAction} className="form-grid" toast>
+            <label className="check"><input type="checkbox" name="enabled" defaultChecked={xs.enabled} /> <span>Offer on</span></label>
+            <label className="check"><input type="checkbox" name="theme" defaultChecked={xs.theme} /> <span>Snow theme across the portal</span></label>
+            <label className="field full"><span className="label">Title (used in notifications and texts)</span><input name="title" className="input" maxLength={120} defaultValue={xs.title} required /></label>
+            <label className="field"><span className="label">Starts</span><input name="starts_on" type="date" className="input" defaultValue={xs.starts_on} required /></label>
+            <label className="field"><span className="label">Referrals must enquire by</span><input name="ends_on" type="date" className="input" defaultValue={xs.ends_on} required /></label>
+            <label className="field"><span className="label">Basic website: free maintenance (months)</span><input name="basic_months" type="number" min={1} max={24} className="input" defaultValue={xs.basic_months} /></label>
+            <label className="field"><span className="label">Premium website: free changes</span><input name="premium_changes" type="number" min={1} max={50} className="input" defaultValue={xs.premium_changes} /></label>
+            <label className="field"><span className="label">Counts as Premium from (₹ project value)</span><input name="premium_from" type="number" min={0} className="input" defaultValue={xs.premium_from} /></label>
+            <label className="field"><span className="label">Gift must be claimed within (months)</span><input name="claim_months" type="number" min={1} max={24} className="input" defaultValue={xs.claim_months} /></label>
+            <div className="form-actions full"><Submit>Save</Submit></div>
+          </ActionForm>
+          <div className="stack-sm">
+            <strong className="small">Gifts unlocked ({gifts.length})</strong>
+            {gifts.length === 0 ? <p className="small muted" style={{ margin: 0 }}>None yet. A gift appears here when a referred business pays its first invoice.</p> : (
+              <div className="list">{gifts.map((x) => (
+                <div key={x.id} className="list-item" style={{ flexWrap: "wrap" }}>
+                  <div className="grow small"><strong>{x.referrer}</strong> referred {x.friend}: {giftLabel(x.kind, x.quantity)}{x.kind === "change_requests" ? ` (${x.used} used)` : ""}
+                    {x.requests.length > 0 && <div className="tiny faint">Latest request: {x.requests[x.requests.length - 1].text}</div>}</div>
+                  <Badge plain tone={x.status === "available" ? "green" : x.status === "claimed" ? "amber" : ""}>{x.status}</Badge>
+                  {x.status === "available" && x.used === 0 && <ActionButton action={setGiftAction.bind(null, x.id, x.tier === "basic" ? "premium" : "basic")} className="btn btn-sm">Switch to {x.tier === "basic" ? "Premium" : "Basic"}</ActionButton>}
+                  {["available", "claimed"].includes(x.status) && <ActionButton action={setGiftAction.bind(null, x.id, "used")} className="btn btn-sm">Mark delivered</ActionButton>}
+                  {x.status === "available" && <ActionButton action={setGiftAction.bind(null, x.id, "cancel")} className="btn btn-sm btn-ghost" confirm="Cancel this gift?">Cancel</ActionButton>}
+                </div>
+              ))}</div>
+            )}
+          </div>
+        </div>
+      </Panel>
 
       <Panel title="Referral kit" sub="Every client has a link now, even those who never open the portal. Send it to them from your phone, and ask clients whose website you built to add the badge to their footer: every visitor becomes a possible referral.">
         <div className="list">

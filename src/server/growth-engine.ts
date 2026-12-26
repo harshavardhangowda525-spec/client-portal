@@ -494,7 +494,7 @@ export function describeOffer(o: OfferTerms) {
 }
 
 /** Portal + phone notification for every active portal user of these clients. Returns how many clients were told. */
-async function notifyClients(tx: Tx, clientIds: string[], n: { type: string; title: string; body: string; link: string; push?: boolean }) {
+export async function notifyClients(tx: Tx, clientIds: string[], n: { type: string; title: string; body: string; link: string; push?: boolean }) {
   if (!clientIds.length) return 0;
   const users = await tx<{ id: string }[]>`select id from users where client_id = any(${clientIds}::uuid[]) and role = 'client' and disabled_at is null`;
   if (users.length) await tx`insert into notifications ${tx(users.map((u) => ({ user_id: u.id, type: n.type, title: n.title.slice(0, 200), body: n.body.slice(0, 2000), link: n.link,
@@ -869,11 +869,12 @@ const announceSchema = z.object({
   message: z.string().trim().max(1000).optional().default(""),
   audience: z.enum(["clients", "gold_platinum"]).default("clients"),
   email: z.boolean().default(false),
+  summary: z.boolean().default(true),     // false: send the message as written, without the credits terms
 });
 
-async function broadcastReferralOffer(tx: Tx, d: z.infer<typeof announceSchema>, s: GrowthSettings) {
-  const people = await audienceClients(tx, d.audience);
-  const body = [d.message, referralOfferSummary(s, activeSprint(await getGoal(tx)))].filter(Boolean).join(" ");
+export async function broadcastReferralOffer(tx: Tx, d: z.input<typeof announceSchema>, s: GrowthSettings) {
+  const people = await audienceClients(tx, d.audience ?? "clients");
+  const body = [d.message, d.summary === false ? "" : referralOfferSummary(s, activeSprint(await getGoal(tx)))].filter(Boolean).join(" ");
   const n = await notifyClients(tx, people.map((p) => p.id), { type: "referral_offer", title: d.title, body, link: "/portal/referrals" });
   if (d.email && people.length) {
     const rows = await tx<{ email: string; owner_name: string }[]>`select email, owner_name from client_profiles where id = any(${people.map((p) => p.id)}::uuid[]) and email is not null`;
@@ -893,7 +894,7 @@ export async function announceReferralOffer(actor: Actor, input: unknown) {
   if (!s.enabled) throw new AppError("Turn the growth engine on first.");
   return withDb(actor, async (tx) => {
     const n = await broadcastReferralOffer(tx, d, s);
-    await audit(tx, actor, "referral_offer.announced", "settings", "growth_engine", null, { title: d.title, message: d.message, audience: d.audience, clients: n, email: d.email });
+    await audit(tx, actor, "referral_offer.announced", "settings", "growth_engine", null, { title: d.title, message: d.message, audience: d.audience, clients: n, email: d.email, summary: d.summary });
     await smsReady(tx, actor, d.title);
     return n;
   });
@@ -916,7 +917,7 @@ const SMS_KEY = /^(camp|coupon|ref):[0-9a-z-]{1,40}$/;
 const STOP = "Reply STOP to stop offer messages.";
 
 /** Tell every admin (portal + phone) that a new offer is waiting to be texted to clients. */
-async function smsReady(tx: Tx, _actor: Actor | null, title: string) {
+export async function smsReady(tx: Tx, _actor: Actor | null, title: string) {
   // Includes the admin who created the offer: the reminder is meant to reach their phone.
   await notifyAdmins(tx, null, { type: "offer_sms", link: "/admin/growth-engine/sms", title: `Text “${title.slice(0, 80)}” to your clients`, body: "Open Text offers on your phone and tap Send SMS for each client." });
 }
@@ -956,12 +957,12 @@ export async function smsOutbox(actor: Actor): Promise<SmsOffer[]> {
         text: (r) => `Hi ${first(r.owner_name)}, a new offer from ${firm}: ${c.name}. ${describeOffer(c)}${min} ${STOP}` });
     }
 
-    const refs = await tx<{ id: string; data: { title?: string; message?: string; audience?: string } }[]>`
+    const refs = await tx<{ id: string; data: { title?: string; message?: string; audience?: string; summary?: boolean } }[]>`
       select id::text, data from audit_logs where action = 'referral_offer.announced' and created_at > now() - interval '30 days' order by created_at desc limit 5`;
     const sprint = activeSprint(await getGoal(tx));
     for (const a of refs) {
       const ids = (await audienceClients(tx, a.data.audience === "gold_platinum" ? "gold_platinum" : "clients", true)).map((p) => p.id);
-      const body = [a.data.message, referralOfferSummary(s, sprint)].filter(Boolean).join(" ");
+      const body = [a.data.message, a.data.summary === false ? "" : referralOfferSummary(s, sprint)].filter(Boolean).join(" ");
       const title = a.data.title ?? "Referral offer";
       offers.push({ key: `ref:${a.id}`, kind: "referral", title, ends_at: null, ids,
         text: (r, link) => `Hi ${first(r.owner_name)}, ${title} from ${firm}. ${body}${link ? ` Your personal referral link to share: ${link}` : ""} ${STOP}` });
@@ -1347,6 +1348,7 @@ export async function runGrowthJob(now = new Date()) {
   await step("tiers", () => recomputeTiers());
   await step("campaigns", () => runCampaigns(now));
   await step("followUps", () => runFollowUps(now));
+  await step("seasonalOffer", async () => (await import("./seasonal")).announceSeasonalIfDue());
   await step("push", () => flushPush(1000));
   return out;
 }
