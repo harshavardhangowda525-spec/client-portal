@@ -7,6 +7,9 @@ import { ActionForm, Submit } from "@/components/forms";
 import { growthPreferencesAction } from "@/app/actions/growth-engine";
 import { Icon, type IconName } from "@/components/icons";
 import { timeAgo } from "@/lib/format";
+import { clientOffer, myGifts } from "@/server/seasonal";
+import { ChristmasOffer } from "@/components/growth/christmas-offer";
+import { Gifts } from "@/components/growth/gifts";
 
 export const metadata = { title: "Your offers" };
 export const dynamic = "force-dynamic";
@@ -18,7 +21,7 @@ const dotColor = (t: string) => (t === "offer" || t === "referral_offer" ? "#F2C
 
 export default async function OffersPage({ searchParams }: { searchParams: Promise<{ welcome?: string }> }) {
   const actor = await requireClient();
-  const [o, msgs, g, push, sp] = await Promise.all([myOffers(actor), myOfferMessages(actor), myGrowth(actor), pushStatus(actor), searchParams]);
+  const [o, msgs, g, push, sp, xmas, gifts] = await Promise.all([myOffers(actor), myOfferMessages(actor), myGrowth(actor), pushStatus(actor), searchParams, clientOffer(actor), myGifts(actor)]);
   await markOffersSeen(actor); // the client has now seen every new offer: clears the badge and banner
   const first = actor.name.split(" ")[0];
   const offers = o.campaigns.filter((c) => c.status === "active");
@@ -37,6 +40,14 @@ export default async function OffersPage({ searchParams }: { searchParams: Promi
         </div>
         <Link className="btn" href="/portal">Go to my dashboard <Icon name="up" style={{ transform: "rotate(90deg)" }} /></Link>
       </header>
+      {gifts.length > 0 && (
+        <section id="gifts" className="ge-glass ge-card ge-in" aria-labelledby="gifts-h">
+          <span className="xmas-kicker">Thank you for referring</span>
+          <h2 id="gifts-h" className="ge-hd" style={{ fontSize: 24, margin: 0 }}>Your gifts</h2>
+          <Gifts gifts={gifts} />
+        </section>
+      )}
+      {xmas && <div className="ge-in i1"><ChristmasOffer offer={xmas.offer} link={xmas.link} /></div>}
 
       <div className="ge-grid">
         <TiltCard className="ge-in i1">

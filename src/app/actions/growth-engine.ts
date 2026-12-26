@@ -113,3 +113,23 @@ export async function saveGoalAction(_: ActionState, fd: FormData) {
     return r.announced ? `Saved. ${r.announced} client${r.announced === 1 ? " was" : "s were"} told about the sprint; it's also ready in Text offers.` : "Saved.";
   });
 }
+
+// ---- seasonal referral offer (Christmas) ----
+export async function claimGiftAction(giftId: string, _: ActionState, fd: FormData) {
+  return run("client", async (a) => (await import("@/server/seasonal")).useGift(a, giftId, form(fd)));
+}
+export async function saveSeasonalAction(_: ActionState, fd: FormData) {
+  return run("admin", async (a) => {
+    await (await import("@/server/seasonal")).saveSeasonal(a, { ...form(fd), enabled: checkbox(fd, "enabled"), theme: checkbox(fd, "theme") });
+    return "Saved.";
+  });
+}
+export async function announceSeasonalAction() {
+  return run("admin", async (a) => {
+    const n = await (await import("@/server/seasonal")).announceSeasonal(a);
+    return `Sent to ${n} client${n === 1 ? "" : "s"} (portal, phone and email). Their texts are ready in Text offers.`;
+  });
+}
+export async function setGiftAction(giftId: string, op: string) {
+  return run("admin", async (a) => { await (await import("@/server/seasonal")).setGift(a, giftId, op); return "Updated."; });
+}

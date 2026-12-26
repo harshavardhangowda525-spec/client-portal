@@ -268,4 +268,5 @@ export async function recordVerifiedOnlinePayment(tx: Tx, args: {
 async function referralPaymentHook(paymentId: string) {
   try { await (await import("./referrals")).onPaymentChanged(paymentId); } catch (e) { console.error("[referral payment hook]", e); }
   try { await (await import("./growth-engine")).onPaymentForCredits(paymentId); } catch (e) { console.error("[credits payment hook]", e); }
+  try { await (await import("./seasonal")).onPaymentForGift(paymentId); } catch (e) { console.error("[gift payment hook]", e); }
 }

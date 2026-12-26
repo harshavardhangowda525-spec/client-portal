@@ -78,7 +78,7 @@ insert into schema_migrations (name) values ('002_proposals.sql');
 grant select, insert, update, delete on all tables in schema public to portal_app;
 grant usage, select on all sequences in schema public to portal_app;
 ```
-For later migrations, such as `003_client_archive.sql`, `004_maintenance.sql` through `014_inbound_growth.sql`, repeat step 1 with that file, then record it the same way, for example `insert into schema_migrations (name) values ('003_client_archive.sql');`. Re-running the grants afterwards is harmless.
+For later migrations, such as `003_client_archive.sql`, `004_maintenance.sql` through `015_seasonal_offer.sql`, repeat step 1 with that file, then record it the same way, for example `insert into schema_migrations (name) values ('003_client_archive.sql');`. Re-running the grants afterwards is harmless.
 
 Running `npm run db:migrate` as the database owner does the first step automatically. You still need the grants if the app connects as `portal_app`.
 
@@ -345,6 +345,17 @@ Everything here is free and uses no outside service.
 - **Referral sprint**: a limited-time bonus (e.g. +5%) on referral credits for referrals whose enquiry arrives during the sprint, still within the per-referral cap. Starting one tells every client at once (portal, phone, and a ready-made text in *Text offers*).
 
 Migration `014_inbound_growth.sql`.
+
+## Christmas referral offer and snow theme
+
+*Get more clients → Christmas referral offer* (admin).
+
+- **The offer**: refer a friend by the end date (31 Jan 2027 by default). If the friend takes a **Basic website**, the client who referred them gets **2 months of free maintenance**; a **Premium website** gets them **5 free change requests**. Only for referrals: the gift unlocks when the referred business pays its first invoice (one gift per referred client, the referral must have enquired during the offer, flagged referrals never count). Basic or Premium is decided by the referred client's accepted proposal value (Premium from ₹15,000 by default); you can switch it on the gift.
+- **Gifts**: clients see unlocked gifts on *Offers*, and claim them before they expire (6 months by default): start the free maintenance, or send change requests one at a time. You get a notification for each, and can mark gifts delivered or cancel them.
+- **Telling clients**: the offer card shows on every client's project home, *Offers* and *Growth Partner* pages with their own link. *Send to all clients now* notifies every client in the portal, on their phone (web push) and by email, and puts a ready-made text for each client (with their link) in *Text offers*. If you don't press it, the daily job sends it once by itself.
+- **Snow theme**: while the theme is on and the dates are running, snow falls on every page (sign-in, `/start`, referral pages, both portals), and cards get a snow cap. Turned off for anyone with "reduce motion" set. Both the offer and the snow switch off by themselves after the end date.
+
+Migration `015_seasonal_offer.sql`.
 
 ## View as client
 
