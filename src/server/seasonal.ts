@@ -236,3 +236,15 @@ export async function clientOffer(actor: Actor) {
   } catch { /* no link (e.g. access revoked or read-only view): the card still shows the offer */ }
   return { offer, link };
 }
+
+/** Email the running offer to every client (no portal notification): for when the announcement's emails didn't go out. */
+export async function emailSeasonal() {
+  const s = await getSeasonal();
+  if (!activeOffer(s)) return 0;
+  const GE = await import("./growth-engine");
+  return withDb(SYSTEM, async (tx) => {
+    const n = await GE.emailReferralOffer(tx, await GE.referralAudience(tx), s.title, offerMessage(s));
+    await audit(tx, null, "seasonal_offer.emailed", "settings", "seasonal_offer", null, { clients: n });
+    return n;
+  });
+}

@@ -19,7 +19,9 @@ export async function GET(req: Request) {
     return true;
   });
   if (!ok) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  const n = await (await import("@/server/seasonal")).announceSeasonalIfDue();
+  const XS = await import("@/server/seasonal");
+  if (new URL(req.url).searchParams.get("part") === "email") return NextResponse.json({ ok: true, emailed: await XS.emailSeasonal() });
+  const n = await XS.announceSeasonalIfDue();
   try { await (await import("@/server/growth-engine")).flushPush(200); } catch { /* push is best effort */ }
   return NextResponse.json({ ok: true, clients: n });
 }

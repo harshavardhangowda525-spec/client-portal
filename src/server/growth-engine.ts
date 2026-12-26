@@ -876,14 +876,22 @@ export async function broadcastReferralOffer(tx: Tx, d: z.input<typeof announceS
   const people = await audienceClients(tx, d.audience ?? "clients");
   const body = [d.message, d.summary === false ? "" : referralOfferSummary(s, activeSprint(await getGoal(tx)))].filter(Boolean).join(" ");
   const n = await notifyClients(tx, people.map((p) => p.id), { type: "referral_offer", title: d.title, body, link: "/portal/referrals" });
-  if (d.email && people.length) {
-    const rows = await tx<{ email: string; owner_name: string }[]>`select email, owner_name from client_profiles where id = any(${people.map((p) => p.id)}::uuid[]) and email is not null`;
-    for (const cl of rows) {
-      const text = `Hi ${cl.owner_name.split(" ")[0]},\n\n${body}\n\nShare your referral link: ${appUrl()}/portal/referrals\n\nDon't want offer emails? Turn them off here: ${appUrl()}/portal/offers#preferences\n\n${company().name}`;
-      void sendEmail({ to: cl.email, subject: d.title, text, purpose: "referral_offer" }).catch(() => undefined);
-    }
-  }
+  if (d.email) await emailReferralOffer(tx, people.map((p) => p.id), d.title, body);
   return n;
+}
+
+/** Email a referral offer to these clients. Awaited, so a serverless request can't end before the emails are sent. */
+export async function emailReferralOffer(tx: Tx, clientIds: string[], title: string, body: string) {
+  if (!clientIds.length) return 0;
+  const rows = await tx<{ email: string; owner_name: string }[]>`select email, owner_name from client_profiles where id = any(${clientIds}::uuid[]) and email is not null`;
+  await Promise.allSettled(rows.map((cl) => sendEmail({ to: cl.email, subject: title, purpose: "referral_offer",
+    text: `Hi ${cl.owner_name.split(" ")[0]},\n\n${body}\n\nShare your referral link: ${appUrl()}/portal/referrals\n\nDon't want offer emails? Turn them off here: ${appUrl()}/portal/offers#preferences\n\n${company().name}` })));
+  return rows.length;
+}
+
+/** Client ids an offer announcement goes to (portal / email audience). */
+export async function referralAudience(tx: Tx, audience = "clients") {
+  return (await audienceClients(tx, audience)).map((p) => p.id);
 }
 
 /** Admin: tell clients about a referral offer right now. Opted-out, revoked and sample clients are never messaged. */
