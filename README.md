@@ -427,6 +427,15 @@ Every link the portal sends (invitations, emails, notifications) is built from `
 7. **Invoices & payments:** create invoices from the accepted payment milestones, issue them, and record payments as pending or confirmed. Overdue invoices are flagged and never marked paid.
 8. Complete the final milestones and set the project to **Completed**. Projects can also be put on hold, set to waiting for client, cancelled or declined.
 
+## Cloudflare Workers
+
+The portal runs on Cloudflare Workers through the OpenNext adapter. The database stays on Neon, reached through Hyperdrive.
+- `npm run cf:build` builds it, `npm run cf:preview` runs it locally in the Workers runtime, and `npm run cf:deploy` builds and deploys (needs `npx wrangler login`).
+- Settings are in `wrangler.jsonc`. Set secrets in the Cloudflare dashboard (Workers → `client-portal` → Settings → Variables and Secrets) or with `npx wrangler secret put NAME`. `DATABASE_URL` is not used there: the connection lives in the Hyperdrive config.
+- Keep Hyperdrive **query caching off**. Results depend on the signed-in user (row-level security).
+- `worker.ts` runs the same daily jobs as `vercel.json`. Run them on one host only. Set the SMTP secrets before enabling them, or reminders are used up without being emailed.
+- SMTP must use port 465 or 587; Workers block port 25.
+
 ## Deployment checklist
 
 Before using the portal with a real client:

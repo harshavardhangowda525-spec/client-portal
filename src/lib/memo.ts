@@ -1,3 +1,5 @@
+import { onWorkers } from "./platform";
+
 type Entry<T> = { expiresAt: number; value?: T; inflight?: Promise<T> };
 
 const store = new Map<string, Entry<unknown>>();
@@ -12,7 +14,8 @@ export async function memoTtl<T>(key: string, ttlMs: number, load: () => Promise
   const now = Date.now();
   const hit = store.get(key) as Entry<T> | undefined;
   if (hit && hit.value !== undefined && hit.expiresAt > now) return hit.value;
-  if (hit?.inflight) return hit.inflight;
+  // Workers can't wait on work started by another request, so there only finished values are shared.
+  if (hit?.inflight && !onWorkers()) return hit.inflight;
   const inflight = load()
     .then((value) => {
       store.set(key, { value, expiresAt: Date.now() + ttlMs });

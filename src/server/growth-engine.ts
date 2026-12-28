@@ -1,3 +1,4 @@
+import { runInBackground } from "@/lib/platform";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { withDb, SYSTEM, asSystem, assertAdmin, audit, nextNumber, isUuid, type Actor, type Tx } from "./core";
@@ -756,7 +757,7 @@ async function sendCampaignMessage(tx: Tx, c: Omit<CampaignRow, "reminder_days" 
     if (cl?.email) {
       const text = `Hi ${cl.owner_name.split(" ")[0]},\n\n${body}\n\nSee the offer: ${appUrl()}/portal/offers\n\nDon't want offer emails? Turn them off here: ${appUrl()}/portal/offers#preferences\n\n${company().name}`;
       // Delivery is logged in message_deliveries; failures don't stop the run.
-      void sendEmail({ to: cl.email, subject: title, text, purpose: "offer" }).catch(() => undefined);
+      runInBackground(sendEmail({ to: cl.email, subject: title, text, purpose: "offer" }));
     }
   }
 }

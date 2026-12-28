@@ -1,3 +1,4 @@
+import { clientIp } from "@/lib/platform";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
@@ -75,6 +76,6 @@ export async function clearSessionCookie() {
 
 export async function requestMeta() {
   const h = await headers();
-  const ip = (h.get("x-forwarded-for")?.split(",")[0] ?? h.get("x-real-ip") ?? "").trim() || null;
+  const ip = clientIp(h);
   return { ip, ua: h.get("user-agent") };
 }

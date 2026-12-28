@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "client-portal",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "minify": true,
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "observability": { "enabled": true },
+  // Run next to the database (Neon, Singapore): pages make several queries each.
+  "placement": { "region": "aws:ap-southeast-1" },
+  // Daily jobs. Set the SMTP secrets before deploying these: without them reminders are used up unsent.
+  "triggers": { "crons": ["30 3 * * *", "30 14 * * *"] },
+  "vars": {
+    "APP_URL": "https://client-portal.infinitywebandapps.workers.dev",
+    "COOKIE_SECURE": "true"
+  },
+  // Query caching must stay OFF on this Hyperdrive config: results depend on the signed-in user (row-level security).
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "edcf0751aac049319a997564c59bfbff", "localConnectionString": "postgres://portal_owner:portal_owner@localhost:5432/portal" }]
+}

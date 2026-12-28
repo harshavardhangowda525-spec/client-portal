@@ -1,5 +1,6 @@
 "use server";
 
+import { clientIp } from "@/lib/platform";
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { after } from "next/server";
@@ -14,7 +15,7 @@ import { AppError } from "@/lib/errors";
 
 const ip = async () => {
   const h = await headers();
-  return (h.get("x-forwarded-for")?.split(",")[0] ?? h.get("x-real-ip") ?? "").trim() || null;
+  return clientIp(h);
 };
 const publicRun = async (fn: () => Promise<string | void>): Promise<ActionState> => {
   try {

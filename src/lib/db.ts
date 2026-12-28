@@ -1,4 +1,5 @@
 import postgres from "postgres";
+import { workersRequest } from "./platform";
 
 export type Role = "admin" | "client";
 
@@ -21,7 +22,21 @@ export type Tx = postgres.TransactionSql<Record<string, unknown>>;
 
 const globalForDb = globalThis as unknown as { __sql?: postgres.Sql };
 
+// Workers can't share sockets between requests, so each request gets its own client; Hyperdrive does the pooling.
+const sqlByRequest = new WeakMap<object, postgres.Sql>();
+
 export function getSql(): postgres.Sql {
+  const req = workersRequest();
+  if (req) {
+    let sql = sqlByRequest.get(req.ctx);
+    if (!sql) {
+      if (!req.databaseUrl) throw new Error("The HYPERDRIVE binding is not configured");
+      // At most 5: a Worker request can hold 6 open connections, and email or AI calls need one too.
+      sql = connect(req.databaseUrl, 5, true);
+      sqlByRequest.set(req.ctx, sql);
+    }
+    return sql;
+  }
   if (!globalForDb.__sql) {
     const url = process.env.DATABASE_URL;
     if (!url) throw new Error("DATABASE_URL is not configured");
@@ -30,22 +45,26 @@ export function getSql(): postgres.Sql {
       : process.env.DATABASE_PREPARE === "false"
         ? false
         : !/pooler|pgbouncer|:6543\b/i.test(url);
-    globalForDb.__sql = postgres(url, {
-      max: Number(process.env.DATABASE_POOL_SIZE ?? 10),
-      idle_timeout: 20,
-      connect_timeout: 10,
-      max_lifetime: 60 * 30,
-      // fetch_types stays on: without it Postgres arrays (text[], uuid[]) are neither parsed nor serialized.
-      prepare,
-      types: {
-        // return numerics as JS numbers (amounts are bounded to 14,2)
-        numeric: { to: 1700, from: [1700], serialize: (v: unknown) => String(v), parse: (v: string) => Number(v) },
-        // keep dates as YYYY-MM-DD strings to avoid timezone shifts
-        date: { to: 1082, from: [1082], serialize: (v: unknown) => String(v), parse: (v: string) => v },
-      },
-    });
+    globalForDb.__sql = connect(url, Number(process.env.DATABASE_POOL_SIZE ?? 10), prepare);
   }
   return globalForDb.__sql;
+}
+
+function connect(url: string, max: number, prepare: boolean): postgres.Sql {
+  return postgres(url, {
+    max,
+    idle_timeout: 20,
+    connect_timeout: 10,
+    max_lifetime: 60 * 30,
+    // fetch_types stays on: without it Postgres arrays (text[], uuid[]) are neither parsed nor serialized.
+    prepare,
+    types: {
+      // return numerics as JS numbers (amounts are bounded to 14,2)
+      numeric: { to: 1700, from: [1700], serialize: (v: unknown) => String(v), parse: (v: string) => Number(v) },
+      // keep dates as YYYY-MM-DD strings to avoid timezone shifts
+      date: { to: 1082, from: [1082], serialize: (v: unknown) => String(v), parse: (v: string) => v },
+    },
+  }) as unknown as postgres.Sql;
 }
 
 export async function closeSql() {

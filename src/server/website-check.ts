@@ -4,6 +4,7 @@ import dns from "node:dns";
 import net from "node:net";
 import zlib from "node:zlib";
 import { withDb, SYSTEM } from "./core";
+import { onWorkers } from "@/lib/platform";
 import { AppError } from "@/lib/errors";
 import { sha256 } from "@/lib/crypto";
 import { istToday } from "@/lib/dates";
@@ -75,7 +76,33 @@ const safeLookup: net.LookupFunction = (hostname, options, cb) => {
 
 type Fetched = { url: URL; status: number; headers: http.IncomingHttpHeaders; body: string; ms: number; redirectedToHttps: boolean };
 
+/** Workers has no custom DNS lookup, but also no route to private networks. fetch() decompresses for us. */
+async function getOnceOnWorkers(u: URL, deadline: number): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: Buffer }> {
+  try {
+    const res = await fetch(u, {
+      redirect: "manual", signal: AbortSignal.timeout(Math.max(1000, deadline - Date.now())),
+      headers: { "user-agent": "Mozilla/5.0 (compatible; WebsiteCheck/1.0)", accept: "text/html,application/xhtml+xml", "accept-language": "en-IN,en;q=0.9" },
+    });
+    const headers = Object.fromEntries(res.headers) as http.IncomingHttpHeaders;
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    const reader = res.status >= 300 && res.status < 400 ? undefined : res.body?.getReader();
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > MAX_BYTES) { await reader.cancel(); break; }
+      chunks.push(value);
+    }
+    return { status: res.status, headers, body: Buffer.concat(chunks) };
+  } catch (e) {
+    if ((e as Error).name === "TimeoutError") throw Object.assign(new Error("timeout"), { code: "ETIMEOUT" });
+    throw e;
+  }
+}
+
 function getOnce(u: URL, deadline: number): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: Buffer }> {
+  if (onWorkers()) return getOnceOnWorkers(u, deadline);
   return new Promise((resolve, reject) => {
     const lib = u.protocol === "https:" ? https : http;
     const req = lib.request(u, {

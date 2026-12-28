@@ -14,6 +14,9 @@
     "sample:seed": "tsx scripts/sample-data.ts seed",
     "sample:remove": "tsx scripts/sample-data.ts remove",
     "maintenance:run": "tsx scripts/maintenance-run.ts",
+    "cf:build": "opennextjs-cloudflare build",
+    "cf:preview": "opennextjs-cloudflare preview",
+    "cf:deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "test": "vitest run",
     "test:e2e": "playwright test"
   },
@@ -23,7 +26,7 @@
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/space-grotesk": "^5.2.10",
-    "next": "^15.5.27",
+    "next": "^15.5.31",
     "nodemailer": "^10.0.13",
     "pdf-lib": "^1.17.1",
     "postgres": "^3.4.9",
@@ -35,6 +38,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@opennextjs/cloudflare": "^1.21.2",
     "@playwright/test": "1.56",
     "@types/node": "^26.6.4",
     "@types/nodemailer": "^8.0.2",
@@ -47,6 +51,7 @@
     "smtp-server": "^3.19.23",
     "tsx": "^4.23.15",
     "typescript": "5.9",
-    "vitest": "^5.0.3"
+    "vitest": "^5.0.3",
+    "wrangler": "^4.177.0"
   }
 }

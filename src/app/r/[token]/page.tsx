@@ -1,3 +1,4 @@
+import { clientIp } from "@/lib/platform";
 import { headers } from "next/headers";
 import { landing, ENQUIRY_SERVICES, cleanChannel } from "@/server/referral-public";
 import { EnquiryForm } from "@/components/referrals/public-forms";
@@ -17,7 +18,7 @@ export default async function ReferralLanding({ params, searchParams }: { params
   const sp = await searchParams;
   const channel = cleanChannel(sp.src ?? sp.utm_source);
   const h = await headers();
-  const page = await landing(token, (h.get("x-forwarded-for")?.split(",")[0] ?? h.get("x-real-ip") ?? "").trim() || null);
+  const page = await landing(token, clientIp(h));
   if (!page) {
     return (
       <div className="auth"><div className="glass auth-card" style={{ textAlign: "center" }}>
