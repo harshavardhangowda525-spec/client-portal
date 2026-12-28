@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getActor } from "@/lib/session";
+import { AdminSignedIn } from "@/components/admin-signed-in";
 import { LoginForm } from "./form";
 
 export const metadata = { title: "Sign in" };
@@ -7,9 +8,11 @@ export const metadata = { title: "Sign in" };
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
   const actor = await getActor();
   const { next } = await searchParams;
+  // Client links lead here too, so an admin only goes straight on to the admin panel when that's what they asked for.
+  if (actor?.role === "admin" && !next?.startsWith("/admin")) return <AdminSignedIn email={actor.email} />;
   if (actor) {
     const home = actor.role === "admin" ? "/admin" : "/portal";
-    redirect(next && next.startsWith(home) && !next.startsWith("//") ? next : home);
+    redirect(next?.startsWith(home) ? next : home);
   }
   return (
     <div className="auth">

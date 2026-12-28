@@ -56,7 +56,8 @@ export async function requireAdmin(): Promise<Actor> {
 export async function requireClient(): Promise<Actor> {
   const a = await getActor();
   if (!a) redirect(await loginUrl());
-  if (a.role !== "client") redirect("/admin");
+  // An admin opening a client link gets a choice on the sign-in page instead of silently landing in the admin panel.
+  if (a.role !== "client") redirect(await loginUrl());
   return a;
 }
 

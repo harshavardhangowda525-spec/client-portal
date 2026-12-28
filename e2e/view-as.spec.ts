@@ -76,7 +76,10 @@ test("admin views the portal as a client", async ({ browser }) => {
   await admin.getByRole("link", { name: "Exit client view" }).first().click();
   await expect(admin).toHaveURL(clientUrl);
   await admin.goto(projectUrl.replace("/admin/projects/", "/portal/"));
-  await expect(admin).toHaveURL(/\/admin$/); // back to normal admin: the portal is for clients
+  // Back to normal admin: a client link explains itself instead of silently opening the admin panel.
+  await expect(admin.getByRole("heading", { name: "This is a client link" })).toBeVisible();
+  await admin.getByRole("link", { name: "Go to admin dashboard" }).click();
+  await expect(admin).toHaveURL(/\/admin$/);
   await admin.goto(`${projectUrl}/activity`);
   await expect(admin.getByText("Admin viewed the portal as the client").first()).toBeVisible();
 });

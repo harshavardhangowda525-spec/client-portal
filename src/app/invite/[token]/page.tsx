@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { getActor } from "@/lib/session";
 import { inspectInvitation } from "@/server/clients";
 import { Empty } from "@/components/ui";
+import { AdminSignedIn } from "@/components/admin-signed-in";
 import { InviteForm } from "./form";
 
 export const metadata = { title: "Join your project portal" };
@@ -13,7 +14,8 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
   const inv = await inspectInvitation(token);
   if (inv.state === "used") {
     const actor = await getActor();
-    if (actor) redirect(actor.role === "admin" ? "/admin" : "/portal");
+    if (actor?.role === "admin") return <AdminSignedIn email={actor.email} />;
+    if (actor) redirect("/portal");
   }
   return (
     <div className="auth">
