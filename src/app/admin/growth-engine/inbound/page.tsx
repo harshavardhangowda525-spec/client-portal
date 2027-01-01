@@ -1,7 +1,10 @@
+import { Fragment } from "react";
 import { requireAdmin } from "@/lib/session";
 import { goalProgress, referralKit } from "@/server/inbound";
-import { saveGoalAction, saveSeasonalAction, announceSeasonalAction, setGiftAction } from "@/app/actions/growth-engine";
-import { getSeasonal, activeOffer, adminGifts, giftLabel } from "@/server/seasonal";
+import { saveGoalAction, saveSeasonalAction, announceSeasonalAction, setGiftAction, saveRewardsAction, announceRewardsAction } from "@/app/actions/growth-engine";
+import { getSeasonal, activeOffer, adminGifts } from "@/server/seasonal";
+import { getRewards, rewardTiers, rewardsLive } from "@/server/referral-rewards";
+import { giftName, monthsText } from "@/lib/rewards";
 import { ActionButton, ActionForm, CopyButton, Submit } from "@/components/forms";
 import { BadgeSnippet } from "@/components/referrals/badge";
 import { Badge, Panel, ProgressBar } from "@/components/ui";
@@ -19,7 +22,8 @@ const telHref = (p: string | null) => { const d = (p ?? "").replace(/\D/g, ""); 
 
 export default async function Inbound() {
   const actor = await requireAdmin();
-  const [g, kit, xs, gifts] = await Promise.all([goalProgress(actor), referralKit(actor), getSeasonal(), adminGifts(actor)]);
+  const [g, kit, xs, gifts, rw] = await Promise.all([goalProgress(actor), referralKit(actor), getSeasonal(), adminGifts(actor), getRewards()]);
+  const rLive = rewardsLive(rw);
   const xLive = !!activeOffer(xs);
   const pct = Math.min(100, Math.round((g.clients / Math.max(1, g.goal.target)) * 100));
   const by = new Date(`${g.goal.by}T12:00:00+05:30`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" });
@@ -72,9 +76,43 @@ export default async function Inbound() {
         </Panel>
       </div>
 
-      <Panel id="gifts" title="Christmas referral offer" sub={xLive ? `Live until ${xs.ends_on}. Clients see it in their portal with the snow theme. Referrals that enquire during the offer unlock a gift when they pay their first invoice.` : "Off. Turn it on to show it to clients and unlock gifts for referrals."}
-        actions={<Badge tone={xLive ? "green" : "amber"}>{xLive ? "Live" : "Off"}</Badge>}>
+      <Panel id="gifts" title="Referral offer" sub={rLive ? `Live until ${rw.ends_on}. Clients see it on their Offers page. A gift unlocks when the referred business has paid for its project in full.` : "Off. Turn it on to show it to clients and unlock gifts for referrals."}
+        actions={<Badge tone={rLive ? "green" : "amber"}>{rLive ? "Live" : "Off"}</Badge>}>
         <div className="stack">
+          {rLive && <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            <ActionButton action={announceRewardsAction} className="btn btn-primary" confirm="Send the referral offer to every client now (portal, phone notification and email)?">Send to all clients now</ActionButton>
+            <span className="small muted">Portal + phone notification + email, and a ready-made text for each client in <a href="/admin/growth-engine/sms">Text offers</a>.</span></div>}
+          <ActionForm action={saveRewardsAction} className="form-grid" toast>
+            <label className="check"><input type="checkbox" name="enabled" defaultChecked={rw.enabled} /> <span>Offer on</span></label>
+            <label className="check"><input type="checkbox" name="early_on" defaultChecked={rw.early_on} /> <span>Show “First 5 new clients” (until 10 January; you give this one by hand)</span></label>
+            <label className="field"><span className="label">Starts</span><input name="starts_on" type="date" className="input" defaultValue={rw.starts_on} required /></label>
+            <label className="field"><span className="label">Referrals must enquire by</span><input name="ends_on" type="date" className="input" defaultValue={rw.ends_on} required /></label>
+            {rewardTiers(rw).map((t) => (
+              <Fragment key={t.key}>
+                <label className="field"><span className="label">{giftName(t.kind, t.quantity)}: project from (₹)</span><input name="from[]" type="number" min={0} className="input" defaultValue={t.from} required /></label>
+                <label className="field"><span className="label">…plus free maintenance (months)</span><input name="months[]" type="number" min={0} max={24} className="input" defaultValue={t.months} required /></label>
+              </Fragment>
+            ))}
+            <label className="field"><span className="label">Gift must be claimed within (months)</span><input name="claim_months" type="number" min={1} max={24} className="input" defaultValue={rw.claim_months} /></label>
+            <div className="form-actions full"><Submit>Save</Submit></div>
+          </ActionForm>
+          <div className="stack-sm">
+            <strong className="small">Gifts unlocked ({gifts.length})</strong>
+            {gifts.length === 0 ? <p className="small muted" style={{ margin: 0 }}>None yet. Gifts appear here as soon as they unlock.</p> : (
+              <div className="list">{gifts.map((x) => (
+                <div key={x.id} className="list-item" style={{ flexWrap: "wrap" }}>
+                  <div className="grow small"><strong>{x.referrer}</strong> {x.reason === "friend" ? "(welcome gift)" : x.reason === "milestone" ? `(${x.offer_title})` : `referred ${x.friend}`}: {giftName(x.kind, x.quantity)}{x.extra_months ? ` + ${monthsText(x.extra_months)}` : ""}{x.kind === "change_requests" ? ` (${x.used} used)` : ""}
+                    {x.requests.length > 0 && <div className="tiny faint">Latest request: {x.requests[x.requests.length - 1].text}</div>}</div>
+                  <Badge plain tone={x.status === "available" ? "green" : x.status === "claimed" ? "amber" : ""}>{x.status}</Badge>
+                  {["basic", "premium"].includes(x.tier) && x.status === "available" && x.used === 0 && <ActionButton action={setGiftAction.bind(null, x.id, x.tier === "basic" ? "premium" : "basic")} className="btn btn-sm">Switch to {x.tier === "basic" ? "Premium" : "Basic"}</ActionButton>}
+                  {["available", "claimed"].includes(x.status) && <ActionButton action={setGiftAction.bind(null, x.id, "used")} className="btn btn-sm">Mark delivered</ActionButton>}
+                  {x.status === "available" && <ActionButton action={setGiftAction.bind(null, x.id, "cancel")} className="btn btn-sm btn-ghost" confirm="Cancel this gift?">Cancel</ActionButton>}
+                </div>
+              ))}</div>
+            )}
+          </div>
+          <details><summary className="small" style={{ cursor: "pointer" }}>Christmas offer and snow theme ({xLive ? "on" : "ended"})</summary>
+            <div className="stack" style={{ marginTop: 12 }}>
           {xLive && <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}>
             <ActionButton action={announceSeasonalAction} className="btn btn-primary" confirm="Send the Christmas offer to every client now (portal, phone notification and email)?">Send to all clients now</ActionButton>
             <span className="small muted">Portal + phone notification + email, and a ready-made text for each client in <a href="/admin/growth-engine/sms">Text offers</a>.</span></div>}
@@ -90,21 +128,8 @@ export default async function Inbound() {
             <label className="field"><span className="label">Gift must be claimed within (months)</span><input name="claim_months" type="number" min={1} max={24} className="input" defaultValue={xs.claim_months} /></label>
             <div className="form-actions full"><Submit>Save</Submit></div>
           </ActionForm>
-          <div className="stack-sm">
-            <strong className="small">Gifts unlocked ({gifts.length})</strong>
-            {gifts.length === 0 ? <p className="small muted" style={{ margin: 0 }}>None yet. A gift appears here when a referred business pays its first invoice.</p> : (
-              <div className="list">{gifts.map((x) => (
-                <div key={x.id} className="list-item" style={{ flexWrap: "wrap" }}>
-                  <div className="grow small"><strong>{x.referrer}</strong> referred {x.friend}: {giftLabel(x.kind, x.quantity)}{x.kind === "change_requests" ? ` (${x.used} used)` : ""}
-                    {x.requests.length > 0 && <div className="tiny faint">Latest request: {x.requests[x.requests.length - 1].text}</div>}</div>
-                  <Badge plain tone={x.status === "available" ? "green" : x.status === "claimed" ? "amber" : ""}>{x.status}</Badge>
-                  {x.status === "available" && x.used === 0 && <ActionButton action={setGiftAction.bind(null, x.id, x.tier === "basic" ? "premium" : "basic")} className="btn btn-sm">Switch to {x.tier === "basic" ? "Premium" : "Basic"}</ActionButton>}
-                  {["available", "claimed"].includes(x.status) && <ActionButton action={setGiftAction.bind(null, x.id, "used")} className="btn btn-sm">Mark delivered</ActionButton>}
-                  {x.status === "available" && <ActionButton action={setGiftAction.bind(null, x.id, "cancel")} className="btn btn-sm btn-ghost" confirm="Cancel this gift?">Cancel</ActionButton>}
-                </div>
-              ))}</div>
-            )}
-          </div>
+            </div>
+          </details>
         </div>
       </Panel>
 

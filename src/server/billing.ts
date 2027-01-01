@@ -143,13 +143,16 @@ export async function issueInvoice(actor: Actor, invoiceId: string, dueDate?: st
 
 export async function voidInvoice(actor: Actor, invoiceId: string) {
   assertAdmin(actor);
-  return withDb(actor, async (tx) => {
+  const projectId = await withDb(actor, async (tx) => {
     const [paid] = await tx`select 1 from payments where invoice_id = ${invoiceId} and status = 'confirmed'`;
     if (paid) throw new AppError("This invoice has confirmed payments and cannot be voided.");
     const r = await tx`update invoices set status = 'void' where id = ${invoiceId} and status <> 'void' returning project_id, number`;
     if (r.count === 0) throw notFound();
     await audit(tx, actor, "invoice.voided", "invoice", invoiceId, r[0].project_id, { number: r[0].number });
+    return r[0].project_id as string;
   });
+  // Voiding the last open invoice can mean the project is now paid in full.
+  try { await (await import("./referral-rewards")).onProjectForRewards(projectId); } catch (e) { console.error("[rewards void hook]", e); }
 }
 
 const paymentSchema = z.object({
@@ -269,4 +272,5 @@ async function referralPaymentHook(paymentId: string) {
   try { await (await import("./referrals")).onPaymentChanged(paymentId); } catch (e) { console.error("[referral payment hook]", e); }
   try { await (await import("./growth-engine")).onPaymentForCredits(paymentId); } catch (e) { console.error("[credits payment hook]", e); }
   try { await (await import("./seasonal")).onPaymentForGift(paymentId); } catch (e) { console.error("[gift payment hook]", e); }
+  try { await (await import("./referral-rewards")).onPaymentForRewards(paymentId); } catch (e) { console.error("[rewards payment hook]", e); }
 }

@@ -78,7 +78,7 @@ insert into schema_migrations (name) values ('002_proposals.sql');
 grant select, insert, update, delete on all tables in schema public to portal_app;
 grant usage, select on all sequences in schema public to portal_app;
 ```
-For later migrations, such as `003_client_archive.sql`, `004_maintenance.sql` through `015_seasonal_offer.sql`, repeat step 1 with that file, then record it the same way, for example `insert into schema_migrations (name) values ('003_client_archive.sql');`. Re-running the grants afterwards is harmless.
+For later migrations, such as `003_client_archive.sql`, `004_maintenance.sql` through `016_referral_rewards_2027.sql`, repeat step 1 with that file, then record it the same way, for example `insert into schema_migrations (name) values ('003_client_archive.sql');`. Re-running the grants afterwards is harmless.
 
 Running `npm run db:migrate` as the database owner does the first step automatically. You still need the grants if the app connects as `portal_app`.
 
@@ -345,6 +345,17 @@ Everything here is free and uses no outside service.
 - **Referral sprint**: a limited-time bonus (e.g. +5%) on referral credits for referrals whose enquiry arrives during the sprint, still within the per-referral cap. Starting one tells every client at once (portal, phone, and a ready-made text in *Text offers*).
 
 Migration `014_inbound_growth.sql`.
+
+### Referral offer: the gift grows with the project
+
+Clients see it on *Offers* (3D page), with a card on their dashboard and on *Growth Partner*. Settings and unlocked gifts: **Admin → Get more clients → Referral offer**.
+
+- **Gifts** (defaults): project from ₹10,000 → 1 free upgrade; ₹20,000 → 2 upgrades + 1 month of maintenance; ₹40,000 → website redesign + 2 months; ₹1 lakh → new website + 3 months. The amounts, months and dates are editable.
+- **When it unlocks**: the referred business must have enquired during the offer and paid for its project in full: the whole accepted proposal total, with no open invoice. Without an accepted proposal the project must also be marked completed. One gift per referred client; flagged referrals never count. A refund withdraws an unused gift; paying again brings it back.
+- **Extras**: the friend gets 1 free upgrade after its first payment; the third referral paid in full in a year earns 6 months of maintenance. "First 5 new clients" is only shown (until 10 January) and is given by hand.
+- **Claiming**: upgrade gifts are chosen on the page, other gifts are started with one button. Admins are notified.
+
+Migration `016_referral_rewards_2027.sql`. It also ends the Christmas offer on 31 Dec 2026; referrals from before then keep the Christmas gift.
 
 ## Christmas referral offer and snow theme
 

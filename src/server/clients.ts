@@ -154,6 +154,7 @@ export async function setProjectStatus(actor: Actor, projectId: string, status: 
   // project.completed / reopened / cancelled → referral workflow (never blocks the status change).
   if (from) {
     try { await (await import("./referrals")).onProjectStatusChanged(projectId, from, status); } catch (e) { console.error("[referral project hook]", e); }
+    try { await (await import("./referral-rewards")).onProjectForRewards(projectId); } catch (e) { console.error("[rewards project hook]", e); }
   }
 }
 

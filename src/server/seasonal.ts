@@ -4,6 +4,7 @@ import { parse } from "./validate";
 import { notifyAdmins } from "./notify";
 import { AppError, notFound } from "@/lib/errors";
 import { istToday, istDate } from "@/lib/dates";
+import { UPGRADES, giftName } from "@/lib/rewards";
 
 /**
  * Seasonal referral offer (e.g. Christmas & New Year). While it runs, a client who refers a friend gets a GIFT for
@@ -60,7 +61,7 @@ export async function onPaymentForGift(paymentId: string) {
       select x.id, x.status, x.method, x.source, x.verified_at, pr.client_id from payments x join projects pr on pr.id = x.project_id where x.id = ${paymentId}`;
     if (!p) return null;
     if (p.status === "refunded") {
-      await tx`update referral_gifts set status = 'cancelled' where payment_id = ${p.id} and status = 'available' and used = 0`;
+      await tx`update referral_gifts set status = 'cancelled' where payment_id = ${p.id} and tier in ('basic', 'premium') and status = 'available' and used = 0`;
       return null;
     }
     if (p.status !== "confirmed" || p.method === "credits" || (p.source !== "manual" && !p.verified_at)) return null;
@@ -82,7 +83,7 @@ export async function onPaymentForGift(paymentId: string) {
     const [row] = await tx<{ id: string }[]>`
       insert into referral_gifts ${tx({ referrer_client_id: a.referrer_client_id, lead_id: a.lead_id, referred_client_id: p.client_id, payment_id: p.id,
         offer_title: s.title.slice(0, 120), tier, kind: g.kind, quantity: g.quantity, expires_at: expires })}
-      on conflict (lead_id) do nothing returning id`;
+      on conflict (lead_id, reason) do nothing returning id`;
     if (!row) return null;
     const { notifyClients } = await import("./growth-engine");
     await notifyClients(tx, [a.referrer_client_id], { type: "referral_offer", link: "/portal/offers#gifts",
@@ -97,12 +98,12 @@ export async function onPaymentForGift(paymentId: string) {
 const giftFor = (s: Seasonal, tier: "basic" | "premium") => tier === "premium"
   ? { kind: "change_requests" as const, quantity: s.premium_changes }
   : { kind: "maintenance_months" as const, quantity: s.basic_months };
-export const giftLabel = (kind: string, n: number) => kind === "change_requests" ? `${n} free website change${n === 1 ? "" : "s"}` : `${n} month${n === 1 ? "" : "s"} of free maintenance`;
+export const giftLabel = giftName;
 
 // ---------------------------------------------------------------------------
 // Client: my gifts, claim / request a change
 // ---------------------------------------------------------------------------
-export type Gift = { id: string; offer_title: string; tier: string; kind: string; quantity: number; used: number; status: string;
+export type Gift = { id: string; offer_title: string; reason: string; extra_months: number; tier: string; kind: string; quantity: number; used: number; status: string;
   requests: { at: string; text: string }[]; expires_at: Date; claimed_at: Date | null; created_at: Date; friend: string | null };
 
 export async function myGifts(actor: Actor): Promise<Gift[]> {
@@ -110,7 +111,7 @@ export async function myGifts(actor: Actor): Promise<Gift[]> {
   return withDb(actor, async (tx) => {
     await expireGifts(tx);
     return tx<Gift[]>`
-      select g.id, g.offer_title, g.tier, g.kind, g.quantity, g.used, g.status, g.requests, g.expires_at, g.claimed_at, g.created_at, null::text as friend
+      select g.id, g.offer_title, g.reason, g.extra_months, g.tier, g.kind, g.quantity, g.used, g.status, g.requests, g.expires_at, g.claimed_at, g.created_at, null::text as friend
       from referral_gifts g where g.referrer_client_id = ${actor.clientId!} order by g.created_at desc`;
   });
 }
@@ -119,33 +120,36 @@ async function expireGifts(tx: Tx) {
   await tx`update referral_gifts set status = 'expired' where status = 'available' and expires_at < now()`.catch(() => undefined);
 }
 
-const useSchema = z.object({ text: z.string().trim().max(1000).optional().default("") });
+const useSchema = z.object({ text: z.string().trim().max(1000).optional().default(""), upgrades: z.array(z.enum(UPGRADES.map((u) => u.key) as [string, ...string[]])).max(20).optional().default([]) });
 
-/** Maintenance gift: ask to start it. Change-request gift: send one change (uses one). */
+/** Change-request gift: send one change (uses one). Upgrade gift: choose the upgrades. Any other gift: ask to start it. */
 export async function useGift(actor: Actor, giftId: string, input: unknown) {
   if (actor.role !== "client" || !actor.clientId) throw new AppError("Only clients can claim gifts.");
   if (!isUuid(giftId)) throw notFound();
   const d = parse(useSchema, input);
   return withDb(actor, async (tx) => {
-    const [g] = await tx<{ id: string; kind: string; quantity: number; used: number; status: string; expires_at: Date }[]>`
-      select id, kind, quantity, used, status, expires_at from referral_gifts where id = ${giftId} and referrer_client_id = ${actor.clientId!}`;
+    const [g] = await tx<{ id: string; kind: string; quantity: number; used: number; status: string; expires_at: Date; extra_months: number }[]>`
+      select id, kind, quantity, used, status, expires_at, extra_months from referral_gifts where id = ${giftId} and referrer_client_id = ${actor.clientId!}`;
     if (!g) throw notFound("Gift not found.");
     if (g.status !== "available" || new Date(g.expires_at) < new Date()) throw new AppError("This gift can't be used any more.");
     const isChange = g.kind === "change_requests";
     if (isChange && d.text.length < 5) throw new AppError("Tell us what you'd like changed on your website.");
     const used = isChange ? g.used + 1 : g.quantity;
     const status = isChange ? (used >= g.quantity ? "used" : "available") : "claimed";
-    const entry = { at: new Date().toISOString(), text: d.text || (isChange ? "" : "Start my free maintenance") };
+    const picked = UPGRADES.filter((u) => d.upgrades.includes(u.key)).map((u) => u.name);
+    if (g.kind === "upgrades" && picked.length !== g.quantity) throw new AppError(`Choose ${g.quantity} upgrade${g.quantity === 1 ? "" : "s"}.`);
+    const text = g.kind === "upgrades" ? [picked.join(" and "), d.text].filter(Boolean).join(": ") : d.text || (isChange ? "" : g.kind === "maintenance_months" ? "Start my free maintenance" : `Start my gift: ${giftName(g.kind, g.quantity)}`);
+    const entry = { at: new Date().toISOString(), text };
     await asSystem(tx, actor, async () => {
       await tx`update referral_gifts set used = ${used}, status = ${status}, claimed_at = coalesce(claimed_at, now()),
         requests = requests || ${tx.json([entry] as never)}::jsonb where id = ${g.id}`;
       const [c] = await tx<{ business_name: string }[]>`select business_name from client_profiles where id = ${actor.clientId!}`;
       await notifyAdmins(tx, null, { type: "referral_gift",
-        title: isChange ? `${c?.business_name}: change request from their referral gift (${used}/${g.quantity})` : `${c?.business_name} claimed their free maintenance`,
+        title: isChange ? `${c?.business_name}: change request from their referral gift (${used}/${g.quantity})` : `${c?.business_name} claimed their gift: ${giftName(g.kind, g.quantity)}${g.extra_months ? ` + ${giftName("maintenance_months", g.extra_months)}` : ""}`,
         body: entry.text.slice(0, 500), link: "/admin/growth-engine/inbound#gifts" });
       await audit(tx, actor, isChange ? "referral_gift.change_requested" : "referral_gift.claimed", "referral_gift", g.id, null, { used, text: entry.text.slice(0, 500) });
     });
-    return isChange ? `Change request sent. ${g.quantity - used} left.` : "Done! We'll be in touch to start your free maintenance.";
+    return isChange ? `Change request sent. ${g.quantity - used} left.` : g.kind === "maintenance_months" ? "Done! We'll be in touch to start your free maintenance." : "Done! We have your request and will be in touch.";
   });
 }
 
@@ -210,9 +214,10 @@ export async function setGift(actor: Actor, giftId: string, op: string) {
   if (!isUuid(giftId) || !["basic", "premium", "used", "cancel"].includes(op)) throw notFound();
   const s = await getSeasonal();
   await withDb(actor, async (tx) => {
-    const [g] = await tx<{ id: string; used: number; status: string }[]>`select id, used, status from referral_gifts where id = ${giftId}`;
+    const [g] = await tx<{ id: string; used: number; status: string; tier: string }[]>`select id, used, status, tier from referral_gifts where id = ${giftId}`;
     if (!g) throw notFound("Gift not found.");
     if (op === "basic" || op === "premium") {
+      if (!["basic", "premium"].includes(g.tier)) throw new AppError("Only Christmas gifts can be switched.");
       if (g.used > 0 || g.status !== "available") throw new AppError("This gift has already been used, so it can't be switched.");
       const x = giftFor(s, op);
       await tx`update referral_gifts set tier = ${op}, kind = ${x.kind}, quantity = ${x.quantity} where id = ${g.id}`;

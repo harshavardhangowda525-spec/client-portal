@@ -1,6 +1,7 @@
 import { clientIp } from "@/lib/platform";
 import { headers } from "next/headers";
 import { landing, ENQUIRY_SERVICES, cleanChannel } from "@/server/referral-public";
+import { getRewards, rewardsLive } from "@/server/referral-rewards";
 import { EnquiryForm } from "@/components/referrals/public-forms";
 import { Toaster } from "@/components/forms";
 import { Aurora } from "@/components/growth/motion";
@@ -28,6 +29,7 @@ export default async function ReferralLanding({ params, searchParams }: { params
     );
   }
   const w = page.welcome;
+  const friendGift = rewardsLive(await getRewards());
   return (
     <main className="ge-landing">
       <Toaster />
@@ -41,6 +43,7 @@ export default async function ReferralLanding({ params, searchParams }: { params
           <h1 className="ge-title">{page.headline}<br /><span className="ge-grad">Built to grow with you.</span></h1>
           <p className="muted" style={{ maxWidth: 680, margin: 0, fontSize: 16 }}>{page.intro}</p>
           {w && <div className="ge-welcome"><Icon name="gift" aria-hidden="true" /><span><strong>Welcome offer: {w.percent}% off your first project</strong> (up to ₹{w.max_discount.toLocaleString("en-IN")}). Your personal code arrives when you send an enquiry and is valid for {w.days} days.</span></div>}
+          {friendGift && <div className="ge-welcome"><Icon name="gift" aria-hidden="true" /><span><strong>1 free website upgrade with your project</strong>, because a client of ours recommended you. Choose it in your client portal after your first payment.</span></div>}
           <div className="row" style={{ flexWrap: "wrap", gap: 10 }}>
             <a href="#enquiry" className="btn ge-btn-p">Request a free consultation</a>
             <a href="#consultant" className="btn">Ask our AI consultant</a>

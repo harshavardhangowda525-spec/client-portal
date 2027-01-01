@@ -1,13 +1,15 @@
 import Link from "next/link";
 import { requireClient } from "@/lib/session";
 import { myOffers, myOfferMessages, myGrowth, pushStatus, markOffersSeen } from "@/server/growth-engine";
-import { Aurora, CountUp, Countdown, TiltCard, ClaimButton, ProgressOrb, Ticker } from "@/components/growth/motion";
+import { Aurora, CountUp, Countdown, TiltCard, ClaimButton, ProgressOrb } from "@/components/growth/motion";
 import { PushSetup } from "@/components/growth/push-setup";
 import { ActionForm, Submit } from "@/components/forms";
 import { growthPreferencesAction } from "@/app/actions/growth-engine";
 import { Icon, type IconName } from "@/components/icons";
 import { timeAgo } from "@/lib/format";
-import { clientOffer, myGifts } from "@/server/seasonal";
+import { clientOffer, getSeasonal, myGifts } from "@/server/seasonal";
+import { clientRewards, myReferralSteps, REFERRAL_STEPS, EARLY } from "@/server/referral-rewards";
+import { ReferralOffer } from "@/components/growth/referral-offer";
 import { ChristmasOffer } from "@/components/growth/christmas-offer";
 import { Gifts } from "@/components/growth/gifts";
 
@@ -17,12 +19,21 @@ export const dynamic = "force-dynamic";
 const offerText = (o: { percent: number | null; amount: number | null; max_discount: number | null }) =>
   o.percent != null ? `${Number(o.percent)}% off${o.max_discount ? ` (up to ₹${o.max_discount.toLocaleString("en-IN")})` : ""}` : `₹${(o.amount ?? 0).toLocaleString("en-IN")} off`;
 const msgIcon: Record<string, IconName> = { offer: "gift", referral_offer: "users", tier_up: "star", credits_pending: "wallet", credits_approved: "wallet", credits_redeem: "receipt", credits_unused: "wallet", credits_expiring: "clock" };
-const dotColor = (t: string) => (t === "offer" || t === "referral_offer" ? "#F2C66D" : t.startsWith("credits") ? "#34D399" : t === "tier_up" ? "#B9A3FF" : "#3D8BFF");
 
 export default async function OffersPage({ searchParams }: { searchParams: Promise<{ welcome?: string }> }) {
   const actor = await requireClient();
-  const [o, msgs, g, push, sp, xmas, gifts] = await Promise.all([myOffers(actor), myOfferMessages(actor), myGrowth(actor), pushStatus(actor), searchParams, clientOffer(actor), myGifts(actor)]);
+  const [o, allMsgs, g, push, sp, xmas, gifts, rewards, steps, seasonal] = await Promise.all([myOffers(actor), myOfferMessages(actor), myGrowth(actor), pushStatus(actor), searchParams, clientOffer(actor), myGifts(actor), clientRewards(actor), myReferralSteps(actor), getSeasonal()]);
   await markOffersSeen(actor); // the client has now seen every new offer: clears the badge and banner
+  const msgs = xmas ? allMsgs : allMsgs.filter((m) => m.title !== seasonal.title);   // the Christmas announcement is no longer true once that offer ends
+  // The newest unlocked upgrade gift is claimed on the upgrade tiles; every other gift in its own panel.
+  const pick = rewards ? gifts.find((x) => x.kind === "upgrades" && x.status === "available") ?? null : null;
+  const others = gifts.filter((x) => x.id !== pick?.id && x.status !== "cancelled");
+  const giftPanel = others.length > 0 && (
+    <section id="gifts" className="ge-glass ge-card" aria-labelledby="gifts-h">
+      <h2 id="gifts-h" className="ge-hd" style={{ fontSize: 24, margin: 0 }}>Your gifts</h2>
+      <Gifts gifts={others} />
+    </section>
+  );
   const first = actor.name.split(" ")[0];
   const offers = o.campaigns.filter((c) => c.status === "active");
   const waiting = offers.length + o.open.length + (o.balance.available > 0 ? 1 : 0);
@@ -30,26 +41,26 @@ export default async function OffersPage({ searchParams }: { searchParams: Promi
   const hero = offers[0];
   return (
     <div className="ge">
-      <Aurora />
-      {msgs.length > 0 && <Ticker items={msgs.slice(0, 6).map((m) => ({ text: m.title, color: dotColor(m.type) }))} />}
-      <header className="ge-head ge-in">
-        <div className="stack-sm" style={{ maxWidth: 720 }}>
-          <span className={`ge-chip ${tierCls}`}><span className="dot" aria-hidden="true">★</span>{o.tier.name} Growth Partner</span>
-          <h1 className="ge-title">{sp.welcome ? "Welcome back" : "Hi"}, {first}.<br />
-            <span className="ge-grad">{waiting > 0 ? `${waiting} ${waiting === 1 ? "thing is" : "things are"} waiting for you.` : "Here's how you grow with us."}</span></h1>
-        </div>
-        <Link className="btn" href="/portal">Go to my dashboard <Icon name="up" style={{ transform: "rotate(90deg)" }} /></Link>
-      </header>
-      {gifts.length > 0 && (
-        <section id="gifts" className="ge-glass ge-card ge-in" aria-labelledby="gifts-h">
-          <span className="xmas-kicker">Thank you for referring</span>
-          <h2 id="gifts-h" className="ge-hd" style={{ fontSize: 24, margin: 0 }}>Your gifts</h2>
-          <Gifts gifts={gifts} />
-        </section>
+      {rewards ? (
+        <ReferralOffer tiers={rewards.tiers} endsOn={rewards.endsOn} link={rewards.link} steps={steps} stepNames={REFERRAL_STEPS} gift={pick ? { ...pick, expires_at: pick.expires_at.toISOString() } : null}
+          early={rewards.early ? { count: EARLY.count, months: EARLY.months, until: "10 January" } : null}>{giftPanel}</ReferralOffer>
+      ) : (
+        <>
+          <Aurora />
+          <header className="ge-head ge-in">
+            <div className="stack-sm" style={{ maxWidth: 720 }}>
+              <span className={`ge-chip ${tierCls}`}><span className="dot" aria-hidden="true">★</span>{o.tier.name} Growth Partner</span>
+              <h1 className="ge-title">{sp.welcome ? "Welcome back" : "Hi"}, {first}.<br />
+                <span className="ge-grad">{waiting > 0 ? `${waiting} ${waiting === 1 ? "thing is" : "things are"} waiting for you.` : "Here's how you grow with us."}</span></h1>
+            </div>
+            <Link className="btn" href="/portal">Go to my dashboard <Icon name="up" style={{ transform: "rotate(90deg)" }} /></Link>
+          </header>
+          {giftPanel}
+          {xmas && <div className="ge-in i1"><ChristmasOffer offer={xmas.offer} link={xmas.link} /></div>}
+        </>
       )}
-      {xmas && <div className="ge-in i1"><ChristmasOffer offer={xmas.offer} link={xmas.link} /></div>}
 
-      <div className="ge-grid">
+      <div className={`ge-grid ${rewards && !hero ? "two" : ""}`}>
         <TiltCard className="ge-in i1">
           <article className="ge-credit">
             <span className="sheen" aria-hidden="true" /><span className="glow" aria-hidden="true" />
@@ -74,7 +85,7 @@ export default async function OffersPage({ searchParams }: { searchParams: Promi
             {hero.status === "redeemed" ? <span className="badge green" style={{ alignSelf: "flex-start" }}>Used — thank you!</span>
               : hero.code ? <div style={{ marginTop: "auto" }}><ClaimButton code={hero.code} /></div> : null}
           </article>
-        ) : (
+        ) : !rewards && (
           <article className="ge-glass ge-card ge-in i2">
             <span className="ge-kicker">Offers</span>
             <h2 className="ge-hd" style={{ fontSize: 22 }}>No limited offers right now</h2>

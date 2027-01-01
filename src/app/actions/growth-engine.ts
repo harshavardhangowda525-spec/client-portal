@@ -130,6 +130,18 @@ export async function announceSeasonalAction() {
     return `Sent to ${n} client${n === 1 ? "" : "s"} (portal, phone and email). Their texts are ready in Text offers.`;
   });
 }
+export async function saveRewardsAction(_: ActionState, fd: FormData) {
+  return run("admin", async (a) => {
+    await (await import("@/server/referral-rewards")).saveRewards(a, { ...form(fd), enabled: checkbox(fd, "enabled"), early_on: checkbox(fd, "early_on") });
+    return "Saved.";
+  });
+}
+export async function announceRewardsAction() {
+  return run("admin", async (a) => {
+    const n = await (await import("@/server/referral-rewards")).announceRewards(a);
+    return `Sent to ${n} client${n === 1 ? "" : "s"}. Their texts are ready in Text offers.`;
+  });
+}
 export async function setGiftAction(giftId: string, op: string) {
   return run("admin", async (a) => { await (await import("@/server/seasonal")).setGift(a, giftId, op); return "Updated."; });
 }

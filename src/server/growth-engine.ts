@@ -966,10 +966,13 @@ export async function smsOutbox(actor: Actor): Promise<SmsOffer[]> {
         text: (r) => `Hi ${first(r.owner_name)}, a new offer from ${firm}: ${c.name}. ${describeOffer(c)}${min} ${STOP}` });
     }
 
-    const refs = await tx<{ id: string; data: { title?: string; message?: string; audience?: string; summary?: boolean } }[]>`
+    const refs = await tx<{ id: string; data: { title?: string; message?: string; audience?: string; summary?: boolean; seasonal?: boolean; rewards?: boolean } }[]>`
       select id::text, data from audit_logs where action = 'referral_offer.announced' and created_at > now() - interval '30 days' order by created_at desc limit 5`;
     const sprint = activeSprint(await getGoal(tx));
+    const XS = await import("./seasonal"), RR = await import("./referral-rewards");
+    const xmasOn = !!XS.activeOffer(await XS.getSeasonal(tx)), rewardsOn = RR.rewardsLive(await RR.getRewards(tx));
     for (const a of refs) {
+      if ((a.data.seasonal && !xmasOn) || (a.data.rewards && !rewardsOn)) continue;   // that offer is over: don't text it
       const ids = (await audienceClients(tx, a.data.audience === "gold_platinum" ? "gold_platinum" : "clients", true)).map((p) => p.id);
       const body = [a.data.message, a.data.summary === false ? "" : referralOfferSummary(s, sprint)].filter(Boolean).join(" ");
       const title = a.data.title ?? "Referral offer";
